@@ -512,8 +512,6 @@ Resources:
   # In-line policies apply only to their roles, which, in turn, can only be
   # assumed by AWS Lambda functions. Separate, "managed" policies could be
   # attached to other roles or users, allowing permission escalation.
-  # Administrator should restrict iam:PassRole to prevent use of these roles
-  # with arbitrary AWS Lambda functions.
 
   FindLambdaFnRole:
     Type: AWS::IAM::Role
@@ -534,7 +532,14 @@ Resources:
               - Effect: Allow
                 Action:
                   - logs:CreateLogGroup
-                Resource: !GetAtt LambdaFnLogGrp.Arn
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LambdaFnLogGrp}"
+                # #  2027-04-26 scope   ARN suffix
+                # 1  Log group (parent) :log-group:${LogGroupName}
+                # 2  Log stream (child) :log-group:${LogGroupName}:log-stream:${LogStreamName}
+                # 3  All streams        :log-group:${LogGroupName}:log-stream:*
+                # 4  All streams, only  :log-group:${LogGroupName}:*
+                # As of 2026-12, !GetAtt AWS::Logs::LogGroup.Arn still returns
+                # 4, even though that form will stop covering the log group!
 
         - PolicyName: CloudWatchLogsWrite
           PolicyDocument:
@@ -545,65 +550,104 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LambdaFnLogGrp}:log-stream:*"
-                # !GetAtt LogGroup.Arn ends with :* instead of allowing us to
-                # append :log-stream:* to make a log stream ARN
+                # See comment under earliest logs:CreateLogGroup
 
-        - PolicyName: Ec2Read
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - ec2:DescribeInstances
-                  - ec2:DescribeVolumes
-                  - ec2:DescribeTags
-                Resource: "*"
+  FindLambdaFnRolePolExclusiveFn:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref FindLambdaFnRole
+      PolicyName: ExclusiveLambdaFunction
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: LambdaFunction
+            Effect: Deny
+            Action: "*"
+            Resource: "*"
+            Condition:
+              "Null": { "lambda:SourceFunctionArn": "true" }
+          - Sid: IntendedLambdaFunction
+            Effect: Deny
+            Action: "*"
+            Resource: "*"
+            Condition:
+              ArnNotLike:
+                "lambda:SourceFunctionArn": !GetAtt FindLambdaFn.Arn
 
-        - PolicyName: RdsRead
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - rds:DescribeDBInstances
-                  - rds:DescribeDBClusters
-                Resource: "*"
-              - Effect: Allow
-                Action: rds:ListTagsForResource
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
+  FindLambdaFnRolePolEc2Read:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: FindLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref FindLambdaFnRole
+      PolicyName: Ec2Read
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - ec2:DescribeInstances
+              - ec2:DescribeVolumes
+              - ec2:DescribeTags
+            Resource: "*"
 
-        - !If
-          - EnableSchedCloudFormationOpsTrue
-          - PolicyName: CloudFormationRead
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action:
-                    - cloudformation:ListStacks
-                    - cloudformation:DescribeStacks
-                  Resource: "*"
-          - !Ref AWS::NoValue
+  FindLambdaFnRolePolRdsRead:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: FindLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref FindLambdaFnRole
+      PolicyName: RdsRead
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - rds:DescribeDBInstances
+              - rds:DescribeDBClusters
+            Resource: "*"
+          - Effect: Allow
+            Action: rds:ListTagsForResource
+            Resource:
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
 
-        - !If
-          - SqsKmsKeyCustom
-          - PolicyName: SqsKmsEncryptNoteComplementsQueuePolicy
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action:
-                    # https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html#send-to-encrypted-queue
-                    - kms:GenerateDataKey
-                    - kms:Decrypt  # To verify a new data key!
-                  Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${SqsKmsKey}"
-                  Condition:
-                    StringEquals:
-                      "kms:ViaService":
-                        !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
-          - !Ref AWS::NoValue
+  FindLambdaFnRolePolCloudFormationRead:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: FindLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref FindLambdaFnRole
+      PolicyName: CloudFormationRead
+      PolicyDocument: !If
+        - EnableSchedCloudFormationOpsTrue
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - cloudformation:ListStacks
+                - cloudformation:DescribeStacks
+              Resource: "*"
+        - !Ref AWS::NoValue
+
+  FindLambdaFnRolePolSqsKmsEncrypt:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: FindLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref FindLambdaFnRole
+      PolicyName: SqsKmsEncryptNoteComplementsQueuePolicy
+      PolicyDocument: !If
+        - SqsKmsKeyCustom
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                # https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html#send-to-encrypted-queue
+                - kms:GenerateDataKey
+                - kms:Decrypt  # To verify a new data key!
+              Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${SqsKmsKey}"
+              Condition:
+                StringEquals:
+                  "kms:ViaService":
+                    !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
+        - !Ref AWS::NoValue
 
   DoLambdaFnRole:
     Type: AWS::IAM::Role
@@ -628,7 +672,8 @@ Resources:
               - Effect: Allow
                 Action:
                   - logs:CreateLogGroup
-                Resource: !GetAtt LambdaFnLogGrp.Arn
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LambdaFnLogGrp}"
+                # See comment under earliest logs:CreateLogGroup
 
         - PolicyName: CloudWatchLogsWrite
           PolicyDocument:
@@ -639,150 +684,187 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LambdaFnLogGrp}:log-stream:*"
-                # !GetAtt LogGroup.Arn ends with :* instead of allowing us to
-                # append :log-stream:* to make a log stream ARN
+                # See comment under earliest logs:CreateLogGroup
 
-        - PolicyName: Ec2Write
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: ec2:StartInstances
-                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
-                Condition:
-                  "Null": { "aws:ResourceTag/sched-start": "false" }
-              - Effect: Allow
-                Action: ec2:StopInstances
-                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
-                Condition:
-                  "Null": { "aws:ResourceTag/sched-stop": "false" }
-              - Effect: Allow
-                Action: ec2:StopInstances
-                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
-                Condition:
-                  "Null": { "aws:ResourceTag/sched-hibernate": "false" }
-              - Sid: BackupCreatorCannotDeleteBackup
-                Effect: Deny
-                Action:
-                  - ec2:DeregisterImage
-                  - ec2:DeleteSnapshot
-                Resource: "*"
+  DoLambdaFnRolePolExclusiveFn:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: ExclusiveLambdaFunction
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: LambdaFunction
+            Effect: Deny
+            Action: "*"
+            Resource: "*"
+            Condition:
+              "Null": { "lambda:SourceFunctionArn": "true" }
+          - Sid: IntendedLambdaFunction
+            Effect: Deny
+            Action: "*"
+            Resource: "*"
+            Condition:
+              ArnNotLike:
+                "lambda:SourceFunctionArn": !GetAtt DoLambdaFn.Arn
 
-        - !If
-          - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
-          - PolicyName: KmsForEc2StartInstancesRequireSameAccountKmsKeyPolicy
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action:
-                    - kms:CreateGrant
-                  NotResource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:*"
-                  Condition:
-                    StringEquals:
-                      "kms:ViaService":
-                        !Sub "ec2.${AWS::Region}.${AWS::URLSuffix}"
-                    Bool: { "kms:GrantIsForAWSResource": "true" }
-          - !Ref AWS::NoValue
+  DoLambdaFnRolePolEc2Write:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: Ec2Write
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: ec2:StartInstances
+            Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+            Condition:
+              "Null": { "aws:ResourceTag/sched-start": "false" }
+          - Effect: Allow
+            Action: ec2:StopInstances
+            Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+            Condition:
+              "Null": { "aws:ResourceTag/sched-stop": "false" }
+          - Effect: Allow
+            Action: ec2:StopInstances
+            Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+            Condition:
+              "Null": { "aws:ResourceTag/sched-hibernate": "false" }
+          - Sid: BackupCreatorCannotDeleteBackup
+            Effect: Deny
+            Action:
+              - ec2:DeregisterImage
+              - ec2:DeleteSnapshot
+            Resource: "*"
 
-        - !If
-          - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
-          - !Ref AWS::NoValue
-          - PolicyName: KmsForEc2StartInstances
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action:
-                    - kms:CreateGrant
-                  Resource: "*"
-                  Condition:
-                    StringEquals:
-                      "kms:ViaService":
-                        !Sub "ec2.${AWS::Region}.${AWS::URLSuffix}"
-                    Bool: { "kms:GrantIsForAWSResource": "true" }
+  DoLambdaFnRolePolKmsForEc2StartInstances:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: !If
+        - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
+        - KmsForEc2StartInstancesRequireSameAccountKmsKeyPolicy
+        - KmsForEc2StartInstances
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - kms:CreateGrant
+            NotResource: !If
+              - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
+              - !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:*"
+              - !Ref AWS::NoValue
+            Resource: !If
+              - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
+              - !Ref AWS::NoValue
+              - "*"
+            Condition:
+              StringEquals:
+                "kms:ViaService":
+                  !Sub "ec2.${AWS::Region}.${AWS::URLSuffix}"
+              Bool: { "kms:GrantIsForAWSResource": "true" }
 
-        - PolicyName: RdsWrite
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - rds:StartDBInstance
-                  - rds:StartDBCluster
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
-                Condition:
-                  "Null": { "aws:ResourceTag/sched-start": "false" }
-              - Effect: Allow
-                Action:
-                  - rds:StopDBInstance
-                  - rds:StopDBCluster
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
-                Condition:
-                  "Null": { "aws:ResourceTag/sched-stop": "false" }
-              - Sid: BackupCreatorCannotDeleteBackup
-                Effect: Deny
-                Action:
-                  - rds:DeleteDBSnapshot
-                  - rds:DeleteDBClusterSnapshot
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:snapshot:*"
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster-snapshot:*"
+  DoLambdaFnRolePolRdsWrite:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: RdsWrite
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - rds:StartDBInstance
+              - rds:StartDBCluster
+            Resource:
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
+            Condition:
+              "Null": { "aws:ResourceTag/sched-start": "false" }
+          - Effect: Allow
+            Action:
+              - rds:StopDBInstance
+              - rds:StopDBCluster
+            Resource:
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
+            Condition:
+              "Null": { "aws:ResourceTag/sched-stop": "false" }
+          - Sid: BackupCreatorCannotDeleteBackup
+            Effect: Deny
+            Action:
+              - rds:DeleteDBSnapshot
+              - rds:DeleteDBClusterSnapshot
+            Resource:
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:snapshot:*"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster-snapshot:*"
 
-        - PolicyName: BackupWrite
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: backup:StartBackupJob
-                Resource: !Sub "arn:${AWS::Partition}:backup:${AWS::Region}:${AWS::AccountId}:backup-vault:${BackupVaultName}"
-              - Effect: Allow
-                Action: iam:PassRole
-                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BackupRoleName}"
-                Condition:
-                  StringLike:
-                    "iam:PassedToService": !Sub "backup.${AWS::URLSuffix}"
+  DoLambdaFnRolePolBackupWrite:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: BackupWrite
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: backup:StartBackupJob
+            Resource: !Sub "arn:${AWS::Partition}:backup:${AWS::Region}:${AWS::AccountId}:backup-vault:${BackupVaultName}"
+          - Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BackupRoleName}"
+            Condition:
+              StringLike:
+                "iam:PassedToService": !Sub "backup.${AWS::URLSuffix}"
 
-        - !If
-          - EnableSchedCloudFormationOpsTrue
-          - PolicyName: CloudFormationWrite
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action: cloudformation:UpdateStack
-                  Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*"
-                  Condition:
-                    "Null":
-                      "aws:ResourceTag/sched-set-Enable-false": "false"
-                - Effect: Allow
-                  Action: cloudformation:UpdateStack
-                  Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*"
-                  Condition:
-                    "Null":
-                      "aws:ResourceTag/sched-set-Enable-true": "false"
-          - !Ref AWS::NoValue
+  DoLambdaFnRolePolCloudFormationWrite:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: CloudFormationWrite
+      PolicyDocument: !If
+        - EnableSchedCloudFormationOpsTrue
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: cloudformation:UpdateStack
+              Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*"
+              Condition:
+                "Null": { "aws:ResourceTag/sched-set-Enable-false": "false" }
+            - Effect: Allow
+              Action: cloudformation:UpdateStack
+              Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*"
+              Condition:
+                "Null": { "aws:ResourceTag/sched-set-Enable-true": "false" }
+        - !Ref AWS::NoValue
 
-        - !If
-          - SqsKmsKeyCustom
-          - PolicyName: SqsKmsDecryptNoteComplementsQueuePolicy
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action:
-                    # https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html#receive-from-encrypted-queue
-                    - kms:Decrypt
-                  Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${SqsKmsKey}"
-                  Condition:
-                    StringEquals:
-                      "kms:ViaService":
-                        !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
-          - !Ref AWS::NoValue
+  DoLambdaFnRolePolSqsKmsDecrypt:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: SqsKmsDecryptNoteComplementsQueuePolicy
+      PolicyDocument: !If
+        - SqsKmsKeyCustom
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                # https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html#receive-from-encrypted-queue
+                - kms:Decrypt
+              Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${SqsKmsKey}"
+              Condition:
+                StringEquals:
+                  "kms:ViaService":
+                    !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
+        - !Ref AWS::NoValue
 
   ErrorQueuePol:
     Type: AWS::SQS::QueuePolicy
@@ -1017,7 +1099,7 @@ Resources:
         ApplicationLogLevel: !Ref LogLevel
       Architectures:
         - arm64
-      Runtime: python3.14
+      Runtime: python3.15
       # RuntimeManagementConfig:
       #   UpdateRuntimeOn: Auto
       #   # https://docs.aws.amazon.com/lambda/latest/dg/runtimes-update.html#runtime-management-two-phase:~:text=runtime%20version%20consistency
@@ -1030,6 +1112,7 @@ Resources:
       # S3), use common, inline source code for both functions...
       Environment:
         Variables:
+          "PYTHON_LAZY_IMPORTS": "all"
           # Referenced before handler for either Lambda function is invoked:
           "QUEUE_URL": !Ref OperationQueue
           "QUEUE_MSG_BYTES_MAX": !Ref QueueMessageBytesMax
@@ -1797,7 +1880,6 @@ Resources:
   FindLambdaFnSchedGrp:
     Type: AWS::Scheduler::ScheduleGroup
 
-  # Administrator should block other invocation of this AWS Lambda function
   InvokeFindLambdaFnRole:
     Type: AWS::IAM::Role
     Properties:
@@ -1840,9 +1922,30 @@ Resources:
                         !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
           - !Ref AWS::NoValue
 
+  FindLambdaFnPol:
+    Type: AWS::Lambda::ResourcePolicy
+    Properties:
+      ResourceArn: !GetAtt FindLambdaFn.Arn
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ExclusiveInvoker
+            Effect: Deny
+            Principal: "*"
+            Action: lambda:InvokeFunction
+            Condition:
+              ArnNotEquals:
+                "aws:PrincipalArn": !GetAtt InvokeFindLambdaFnRole.Arn
+
   FindLambdaFnSched2:
     Type: AWS::Scheduler::Schedule
-    DependsOn: ErrorQueuePol
+    DependsOn:
+      - ErrorQueuePol
+      - FindLambdaFnPol
+      - FindLambdaFnRolePolEc2Read
+      - FindLambdaFnRolePolRdsRead
+      - FindLambdaFnRolePolCloudFormationRead
+      - FindLambdaFnRolePolSqsKmsEncrypt
     Properties:
       GroupName: !Ref FindLambdaFnSchedGrp
       Description: >-
@@ -1864,7 +1967,13 @@ Resources:
 
   FindLambdaFnInvokeConfig:
     Type: AWS::Lambda::EventInvokeConfig
-    DependsOn: ErrorQueuePol
+    DependsOn:
+      - ErrorQueuePol
+      - FindLambdaFnPol
+      - FindLambdaFnRolePolEc2Read
+      - FindLambdaFnRolePolRdsRead
+      - FindLambdaFnRolePolCloudFormationRead
+      - FindLambdaFnRolePolSqsKmsEncrypt
     Properties:
       FunctionName: !Ref FindLambdaFn
       Qualifier: "$LATEST"
@@ -1895,7 +2004,7 @@ Resources:
       TracingConfig: { Mode: PassThrough }
       Architectures:
         - arm64
-      Runtime: python3.14
+      Runtime: python3.15
       # RuntimeManagementConfig:
       #   UpdateRuntimeOn: Auto
       #   # https://docs.aws.amazon.com/lambda/latest/dg/runtimes-update.html#runtime-management-two-phase:~:text=runtime%20version%20consistency
@@ -1908,6 +2017,7 @@ Resources:
       # S3), use common, inline source code for both functions...
       Environment:
         Variables:
+          "PYTHON_LAZY_IMPORTS": "all"
           # Referenced before handler for either Lambda function is invoked:
           "QUEUE_URL": !Ref OperationQueue
           "QUEUE_MSG_BYTES_MAX": !Ref QueueMessageBytesMax
@@ -2664,19 +2774,38 @@ Resources:
             return {"batchItemFailures": batch_item_failures, }
         # ZIPFILE_END
 
-  # Administrator should block other invocation of this AWS Lambda function
-  DoLambdaFnInvokeLambdaPerm:
-    Type: AWS::Lambda::Permission
-    DependsOn: OperationQueuePol
+  DoLambdaFnPol:
+    Type: AWS::Lambda::ResourcePolicy
     Properties:
-      Action: lambda:InvokeFunction
-      FunctionName: !Ref DoLambdaFn
-      Principal: !Sub "sqs.${AWS::URLSuffix}"
-      SourceArn: !GetAtt OperationQueue.Arn
+      ResourceArn: !GetAtt DoLambdaFn.Arn
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ExclusiveInvoker
+            Effect: Deny
+            Principal: "*"
+            Action: lambda:InvokeFunction
+            Condition:
+              ArnNotEquals:
+                "aws:SourceArn": !GetAtt OperationQueue.Arn
+          - Effect: Allow
+            Principal: { Service: !Sub "sqs.${AWS::URLSuffix}" }
+            Action: lambda:InvokeFunction
+            Condition:
+              ArnEquals:
+                "aws:SourceArn": !GetAtt OperationQueue.Arn
 
   DoLambdaFnSqsMapping:
     Type: AWS::Lambda::EventSourceMapping
-    DependsOn: DoLambdaFnInvokeLambdaPerm
+    DependsOn:
+      - OperationQueuePol
+      - DoLambdaFnPol
+      - DoLambdaFnRolePolEc2Write
+      - DoLambdaFnRolePolKmsForEc2StartInstances
+      - DoLambdaFnRolePolRdsWrite
+      - DoLambdaFnRolePolBackupWrite
+      - DoLambdaFnRolePolCloudFormationWrite
+      - DoLambdaFnRolePolSqsKmsDecrypt
     Properties:
       EventSourceArn: !GetAtt OperationQueue.Arn
 

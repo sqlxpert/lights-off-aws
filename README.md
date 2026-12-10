@@ -83,7 +83,7 @@ and more!
 
       Select "Upload a template file", then select "Choose file" and navigate
       to a locally-saved copy of
-      [cloudformation/lights_off_aws.yaml](/../../blob/v3.6.1/cloudformation/lights_off_aws.yaml?raw=true)
+      [cloudformation/lights_off_aws.yaml](/../../blob/v3.7.0/cloudformation/lights_off_aws.yaml?raw=true)
       [right-click to save as...].
 
       On the next page, set:
@@ -101,7 +101,7 @@ and more!
 
       ```terraform
       module "lights_off" {
-        source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform?ref=v3.6.1"
+        source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform?ref=v3.7.0"
         # Reference a specific version from github.com/sqlxpert/lights-off-aws/releases
         # Check that the release is immutable!
       }
@@ -536,7 +536,7 @@ each AWS account. To deploy to multiple regions and/or AWS accounts,
 
       Select "Upload a template file", then select "Choose file" and upload a
       locally-saved copy of
-      [cloudformation/lights_off_aws.yaml](/../../blob/v3.6.1/cloudformation/lights_off_aws.yaml?raw=true)
+      [cloudformation/lights_off_aws.yaml](/../../blob/v3.7.0/cloudformation/lights_off_aws.yaml?raw=true)
       [right-click to save as...].
 
       On the next page, set:
@@ -554,7 +554,7 @@ each AWS account. To deploy to multiple regions and/or AWS accounts,
 
       ```terraform
       module "lights_off_stackset" {
-        source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform-multi?ref=v3.6.1"
+        source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform-multi?ref=v3.7.0"
         # Reference a specific version from github.com/sqlxpert/lights-off-aws/releases
         # Check that the release is immutable!
 
@@ -625,11 +625,11 @@ each AWS account. To deploy to multiple regions and/or AWS accounts,
       You might want to deploy Lights Off in different regions, depending on
       the organizational unit, or in different OUs, depending on the region.
       You might also want to include or exclude specific AWS account numbers.
-      You can also selectively override CloudFormation parameter values.
+      You can selectively override CloudFormation parameter values, too.
 
       |Goal|Documentation|
       |:---|:---|
-      |Vary regions, organizational unit, and account combinations|[DeploymentTargets](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_DeploymentTargets.html#API_DeploymentTargets_Contents)<br/>[`aws_cloudformation_stack_set_instance`](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudformation_stack_set_instance#argument-reference)`.`[`deployment_targets`](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudformation_stack_set_instance#deployment_targets-argument-reference)|
+      |Vary region, organizational unit, and account combinations|[DeploymentTargets](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_DeploymentTargets.html#API_DeploymentTargets_Contents)<br/>[`aws_cloudformation_stack_set_instance`](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudformation_stack_set_instance#argument-reference)`.`[`deployment_targets`](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudformation_stack_set_instance#deployment_targets-argument-reference)|
       |Override parameters|[`aws_cloudformation_stack_set_instance`](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudformation_stack_set_instance#argument-reference)`.`[`parameter_overrides`](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudformation_stack_set_instance#parameter_overrides-1)|
 
       To define all Lights Off StackSet instances yourself, leave the
@@ -700,7 +700,7 @@ resemble:
 
 ```terraform
 module "lights_off" {
-  source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform?ref=v3.6.1"
+  source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform?ref=v3.7.0"
   # Reference a specific version from github.com/sqlxpert/lights-off-aws/releases
   # Check that the release is immutable!
 
@@ -731,17 +731,17 @@ is done for you if you use Terraform at Step&nbsp;3 of the
 [Quick Start](#quick-start).)
 
 First, create the `LightsOffPrereq` stack from
-[cloudformation/lights_off_aws_prereq.yaml](/../../blob/v3.6.1/cloudformation/lights_off_aws_prereq.yaml?raw=true)&nbsp;.
+[cloudformation/lights_off_aws_prereq.yaml](/../../blob/v3.7.0/cloudformation/lights_off_aws_prereq.yaml?raw=true)&nbsp;.
 
 Under "Additional settings" &rarr; "Stack policy - optional", you can "Upload a
 file" and select a locally-saved copy of
-[cloudformation/lights_off_aws_prereq_policy.json](/../../blob/v3.6.1/cloudformation/lights_off_aws_prereq_policy.json?raw=true)&nbsp;.
+[cloudformation/lights_off_aws_prereq_policy.json](/../../blob/v3.7.0/cloudformation/lights_off_aws_prereq_policy.json?raw=true)&nbsp;.
 The stack policy prevents inadvertent replacement or deletion of the deployment
 role during stack updates, but it cannot prevent deletion of the entire
 `LightsOffPrereq` stack.
 
 Next, when you create the `LightsOff` stack from
-[cloudformation/lights_off_aws.yaml](/../../blob/v3.6.1/cloudformation/lights_off_aws.yaml?raw=true)&nbsp;,
+[cloudformation/lights_off_aws.yaml](/../../blob/v3.7.0/cloudformation/lights_off_aws.yaml?raw=true)&nbsp;,
 set "Permissions - optional" &rarr; "IAM role - optional" to
 `LightsOffPrereq-DeploymentRole`&nbsp;. If your own privileges are limited, you
 might need permission to pass the deployment role to CloudFormation. See the
@@ -862,8 +862,6 @@ software at your own risk. You are encouraged to evaluate the source code.
   `LightsOff` in ARNs and in the automatic `aws:cloudformation:stack-name`
   tag. Limiting permissions so that the deployment role is _necessary_ for
   CloudFormation stack modifications is ideal.
-- Prevent people from directly invoking the AWS Lambda functions and from
-  passing the function roles to arbitrary functions.
 - Log infrastructure changes using AWS CloudTrail, and set up alerts.
 - Automatically copy backups to an AWS Backup vault in an isolated account.
   Lights Off is compatible with my
@@ -899,13 +897,13 @@ nor add schedule tags. They cannot change existing schedule tag values, either.
 In your AWS Organizations management account, in the region where you manage
 infrastructure-as-code templates for non-regional resources, create a
 CloudFormation stack from
-[cloudformation/scp_protect_lights_off_tags.yaml](/../../blob/v3.6.1/cloudformation/scp_protect_lights_off_tags.yaml?raw=true)&nbsp;.
+[cloudformation/scp_protect_lights_off_tags.yaml](/../../blob/v3.7.0/cloudformation/scp_protect_lights_off_tags.yaml?raw=true)&nbsp;.
 
 Or, reference the equivalent Terraform module:
 
 ```terraform
 module "lights_off_scp" {
-  source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform-scp?ref=v3.6.1"
+  source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform-scp?ref=v3.7.0"
   # Reference a specific version from github.com/sqlxpert/lights-off-aws/releases
   # Check that the release is immutable!
 
@@ -974,7 +972,7 @@ a sample use case. See
 [10-minute AWS Client VPN](https://github.com/sqlxpert/10-minute-aws-client-vpn#automatic-scheduling).
 
 To make your own CloudFormation template compatible, see
-[cloudformation/lights_off_aws_bonus_cloudformation_example.yaml](/../../blob/v3.6.1/cloudformation/lights_off_aws_bonus_cloudformation_example.yaml)
+[cloudformation/lights_off_aws_bonus_cloudformation_example.yaml](/../../blob/v3.7.0/cloudformation/lights_off_aws_bonus_cloudformation_example.yaml)
 .
 
 Not every resource needs to be deleted and recreated; condition the creation
