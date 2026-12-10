@@ -562,13 +562,13 @@ Resources:
         Statement:
           - Sid: LambdaFunction
             Effect: Deny
-            Action: "*:*"
+            Action: "*"
             Resource: "*"
             Condition:
               "Null": { "lambda:SourceFunctionArn": "true" }
           - Sid: IntendedLambdaFunction
             Effect: Deny
-            Action: "*:*"
+            Action: "*"
             Resource: "*"
             Condition:
               ArnNotLike:
@@ -696,13 +696,13 @@ Resources:
         Statement:
           - Sid: LambdaFunction
             Effect: Deny
-            Action: "*:*"
+            Action: "*"
             Resource: "*"
             Condition:
               "Null": { "lambda:SourceFunctionArn": "true" }
           - Sid: IntendedLambdaFunction
             Effect: Deny
-            Action: "*:*"
+            Action: "*"
             Resource: "*"
             Condition:
               ArnNotLike:
@@ -749,24 +749,24 @@ Resources:
         - KmsForEc2StartInstancesRequireSameAccountKmsKeyPolicy
         - KmsForEc2StartInstances
       PolicyDocument:
-        - Version: "2012-10-17"
-          Statement:
-            - Effect: Allow
-              Action:
-                - kms:CreateGrant
-              NotResource: !If
-                - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
-                - !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:*"
-                - !Ref AWS::NoValue
-              Resource: !If
-                - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
-                - !Ref AWS::NoValue
-                - "*"
-              Condition:
-                StringEquals:
-                  "kms:ViaService":
-                    !Sub "ec2.${AWS::Region}.${AWS::URLSuffix}"
-                Bool: { "kms:GrantIsForAWSResource": "true" }
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - kms:CreateGrant
+            NotResource: !If
+              - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
+              - !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:*"
+              - !Ref AWS::NoValue
+            Resource: !If
+              - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
+              - !Ref AWS::NoValue
+              - "*"
+            Condition:
+              StringEquals:
+                "kms:ViaService":
+                  !Sub "ec2.${AWS::Region}.${AWS::URLSuffix}"
+              Bool: { "kms:GrantIsForAWSResource": "true" }
 
   DoLambdaFnRolePolRdsWrite:
     Type: AWS::IAM::RolePolicy
