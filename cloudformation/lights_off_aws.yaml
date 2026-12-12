@@ -289,15 +289,17 @@ Parameters:
     Type: String
     Description: >-
       Threshold for logging the activities of the AWS Lambda functions. See
+      https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-lambda-function-loggingconfig.html#cfn-lambda-function-loggingconfig-applicationloglevel
+      and
       https://docs.python.org/3/library/logging.html#levels
     Default: ERROR
     AllowedValues:
-      - CRITICAL
+      - FATAL
       - ERROR
-      - WARNING
+      - WARN
       - INFO
       - DEBUG
-      - NOTSET
+      - TRACE
 
   CloudWatchLogsKmsKey:
     Type: String
