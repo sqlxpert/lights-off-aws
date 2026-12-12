@@ -108,6 +108,7 @@ Resources:
                   # - lambda:PutRuntimeManagementConfig
                   - lambda:GetFunction
                   - lambda:DeleteFunction
+                  - lambda:GetPolicy
                   - lambda:GetResourcePolicy
                   - lambda:PutResourcePolicy
                   - lambda:DeleteResourcePolicy
