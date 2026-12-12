@@ -562,17 +562,12 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - Sid: LambdaFunction
-            Effect: Deny
-            Action: "*"
-            Resource: "*"
-            Condition:
-              "Null": { "lambda:SourceFunctionArn": "true" }
           - Sid: IntendedLambdaFunction
             Effect: Deny
             Action: "*"
             Resource: "*"
             Condition:
+              "Null": { "lambda:SourceFunctionArn": "false" }
               ArnNotLike:
                 "lambda:SourceFunctionArn": !GetAtt FindLambdaFn.Arn
 
@@ -696,17 +691,12 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - Sid: LambdaFunction
-            Effect: Deny
-            Action: "*"
-            Resource: "*"
-            Condition:
-              "Null": { "lambda:SourceFunctionArn": "true" }
           - Sid: IntendedLambdaFunction
             Effect: Deny
             Action: "*"
             Resource: "*"
             Condition:
+              "Null": { "lambda:SourceFunctionArn": "false" }
               ArnNotLike:
                 "lambda:SourceFunctionArn": !GetAtt DoLambdaFn.Arn
 
