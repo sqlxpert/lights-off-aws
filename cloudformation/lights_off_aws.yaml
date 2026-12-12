@@ -1935,6 +1935,7 @@ Resources:
             Effect: Deny
             Principal: "*"
             Action: lambda:InvokeFunction
+            Resource: !GetAtt FindLambdaFn.Arn
             Condition:
               ArnNotEquals:
                 "aws:PrincipalArn": !GetAtt InvokeFindLambdaFnRole.Arn
@@ -2787,12 +2788,14 @@ Resources:
             Effect: Deny
             Principal: "*"
             Action: lambda:InvokeFunction
+            Resource: !GetAtt DoLambdaFn.Arn
             Condition:
               ArnNotEquals:
                 "aws:SourceArn": !GetAtt OperationQueue.Arn
           - Effect: Allow
             Principal: { Service: !Sub "sqs.${AWS::URLSuffix}" }
             Action: lambda:InvokeFunction
+            Resource: !GetAtt DoLambdaFn.Arn
             Condition:
               ArnEquals:
                 "aws:SourceArn": !GetAtt OperationQueue.Arn
