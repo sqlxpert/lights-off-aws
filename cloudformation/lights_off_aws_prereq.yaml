@@ -92,6 +92,13 @@ Resources:
             Version: "2012-10-17"
             Statement:
 
+              - Sid: RequiredForRollback
+                Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/${StackNameLike}-*/*"
+
               - Effect: Allow
                 Action:
                   - lambda:CreateFunction  # Also iam:PassRole
