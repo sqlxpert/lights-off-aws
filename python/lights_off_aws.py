@@ -4,23 +4,24 @@
 github.com/sqlxpert/lights-off-aws  GPLv3  Copyright Paul Marcelin
 """
 
-import os
-import logging
-import datetime
-import re
-import json
-import botocore
-import boto3
+from logging import getLogger as logging_getLogger, DEBUG, INFO, WARNING, ERROR
+from os import environ as os_environ
+lazy import datetime
+lazy from re import compile as re_compile, VERBOSE as re_VERBOSE
+lazy from json import dumps as json_dumps, loads as json_loads
+lazy from botocore.exceptions import ClientError as botocore_ClientError
+lazy from botocore.config import Config as botocore_Config
+lazy from boto3 import client as boto3_client
 
-logger = logging.getLogger()
+logger = logging_getLogger()
 # Skip "credentials in environment" INFO message, unavoidable in AWS Lambda:
-logging.getLogger("botocore").setLevel(logging.WARNING)
+logging_getLogger("botocore").setLevel(WARNING)
 
 
 def environ_int(environ_var_name):
   """Take name of an environment variable, return its integer value
   """
-  return int(os.environ[environ_var_name])
+  return int(os_environ[environ_var_name])
 
 
 SCHED_DELIMS = r"\ +"  # Exposed space must be escaped for re.VERBOSE
@@ -44,26 +45,26 @@ SCHED_REGEXP_STRFTIME_FMT = rf"""
   ({SCHED_DELIMS}|$)
 """
 
-QUEUE_URL = os.environ["QUEUE_URL"]
+QUEUE_URL = os_environ["QUEUE_URL"]
 QUEUE_MSG_BYTES_MAX = environ_int("QUEUE_MSG_BYTES_MAX")
 QUEUE_MSG_FMT_VERSION = "01"
 
 ARN_DELIM = ":"
-BACKUP_ROLE_ARN = os.environ["BACKUP_ROLE_ARN"]
+BACKUP_ROLE_ARN = os_environ["BACKUP_ROLE_ARN"]
 ARN_PARTS = BACKUP_ROLE_ARN.split(ARN_DELIM)
 # arn:partition:service:region:account-id:resource-type/resource-id
 # [0] [1]       [2]     [3]    [4]        [5]
 # https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html#configuration-envvars-runtime
-ARN_PARTS[3] = os.environ.get("AWS_REGION", os.environ["AWS_DEFAULT_REGION"])
+ARN_PARTS[3] = os_environ.get("AWS_REGION", os_environ["AWS_DEFAULT_REGION"])
 
 
 # 1. Helpers #################################################################
 
 
-def log(entry_type, entry_value, log_level=logging.INFO):
+def log(entry_type, entry_value, log_level=INFO):
   """Take type and value, and emit a JSON-format log entry
   """
-  entry_value_out = json.loads(json.dumps(entry_value, default=str))
+  entry_value_out = json_loads(json_dumps(entry_value, default=str))
   # Avoids "Object of type datetime is not JSON serializable" in
   # https://github.com/aws/aws-lambda-python-runtime-interface-client/blob/9efb462/awslambdaric/lambda_runtime_log_utils.py#L109-L135
   #
@@ -83,7 +84,7 @@ def sqs_send_message_log(
 ):
   """Log scheduled start (on error), send_message kwargs, and outcome
   """
-  if log_level > logging.INFO:
+  if log_level > INFO:
     log("START", cycle_start_str, log_level)
   log("KWARGS_SQS_SEND_MESSAGE", send_kwargs, log_level)
   log(result_type, result, log_level)
@@ -92,7 +93,7 @@ def sqs_send_message_log(
 def op_log(event, op_msg, result, result_type, log_level):
   """Log Lambda event (on error), SQS message (operation), and outcome
   """
-  if log_level > logging.INFO:
+  if log_level > INFO:
     log("LAMBDA_EVENT", event, log_level)
   log("SQS_MESSAGE", op_msg, log_level)
   log(result_type, result, log_level)
@@ -136,9 +137,9 @@ def assess_op_except(svc, op_method_name, misc_except):
   https://boto3.amazonaws.com/v1/documentation/api/latest/guide/error-handling.html#parsing-error-responses-and-catching-exceptions-from-aws-services
   """
   retry = True
-  log_level = logging.ERROR
+  log_level = ERROR
 
-  if isinstance(misc_except, botocore.exceptions.ClientError):
+  if isinstance(misc_except, botocore_ClientError):
     verb = op_method_name.split("_")[0]
     err_dict = getattr(misc_except, "response", {}).get("Error", {})
     err_msg = err_dict.get("Message")
@@ -149,7 +150,7 @@ def assess_op_except(svc, op_method_name, misc_except):
         "No updates are to be performed." == err_msg
       ):
         retry = False
-        log_level = logging.INFO
+        log_level = INFO
         # Idempotent update_stack (after a recent external update)
 
       case ("rds", "InvalidDBClusterStateFault") if (
@@ -157,7 +158,7 @@ def assess_op_except(svc, op_method_name, misc_except):
         or f"is in {verb}" in err_msg
       ):
         retry = False
-        log_level = logging.INFO
+        log_level = INFO
         # Idempotent
         # start_db_cluster "in available[ state]" or "in start[ing state]" or
         # stop__db_cluster "in stop[ped state]"   or "in stop[ping state]"
@@ -221,8 +222,8 @@ def svc_client_get(svc):
   https://github.com/aws-samples/boto-session-manager-project
   """
   if svc not in svc_clients:
-    svc_clients[svc] = boto3.client(
-      svc, config=botocore.config.Config(retries={"mode": "standard"})
+    svc_clients[svc] = boto3_client(
+      svc, config=botocore_Config(retries={"mode": "standard"})
     )
   return svc_clients[svc]
 
@@ -340,11 +341,11 @@ class AWSRsrcType():  # pylint: disable=too-many-instance-attributes
         op = self.ops[op_tags_matched[0]]
         op.msg_send_to_queue(rsrc, cycle_start_str, cycle_cutoff_epoch_str)
       elif op_tags_matched_count > 1:
-        log("START", cycle_start_str, logging.ERROR)
+        log("START", cycle_start_str, ERROR)
         log(
           "MULTIPLE_OPS",
           {"arn": self.arn(rsrc), "tag_keys": op_tags_matched},
-          logging.ERROR
+          ERROR
         )
 
 
@@ -417,10 +418,10 @@ class AWSOp():
       result = None
       result_type = ""
 
-      log_level = logging.ERROR
+      log_level = ERROR
 
       try:
-        msg_body = json.dumps(op_kwargs)
+        msg_body = json_dumps(op_kwargs)
         send_kwargs.update({"MessageBody": msg_body, })
 
         if QUEUE_MSG_BYTES_MAX < len(bytes(msg_body, "utf-8")):
@@ -430,7 +431,7 @@ class AWSOp():
         else:
           result = svc_client_get("sqs").send_message(**send_kwargs)
           result_type = "AWS_RESPONSE"
-          log_level = logging.INFO
+          log_level = INFO
 
       except Exception as misc_except:  # pylint: disable=broad-exception-caught
         result = misc_except
@@ -495,9 +496,9 @@ class AWSOpUpdateStack(AWSOp):
       log(
         "STACK_NEEDS_SERVICE_ROLE",
         "Update and specify a CloudFormation service role",
-        logging.ERROR
+        ERROR
       )
-      log("AWS_RESPONSE_PART", rsrc, logging.ERROR)
+      log("AWS_RESPONSE_PART", rsrc, ERROR)
 
     elif rsrc.get("StackStatus") in (
       "UPDATE_COMPLETE",
@@ -534,9 +535,9 @@ class AWSOpUpdateStack(AWSOp):
       log(
         "STACK_STATUS_IRREGULAR",
         "Fix manually until UPDATE_COMPLETE",
-        logging.ERROR
+        ERROR
       )
-      log("AWS_RESPONSE_PART", rsrc, logging.ERROR)
+      log("AWS_RESPONSE_PART", rsrc, ERROR)
 
     return op_kwargs_out
 
@@ -554,7 +555,7 @@ class AWSOpBackUp(AWSOp):
     if not cls.backup_kwargs_add:
       cls.backup_kwargs_add = {
         "IamRoleArn": BACKUP_ROLE_ARN,
-        "BackupVaultName": os.environ["BACKUP_VAULT_NAME"],
+        "BackupVaultName": os_environ["BACKUP_VAULT_NAME"],
         "StartWindowMinutes": environ_int("BACKUP_START_WINDOW_MINUTES"),
         "CompleteWindowMinutes": environ_int(
           "BACKUP_COMPLETE_WINDOW_MINUTES"
@@ -660,7 +661,7 @@ def rsrc_types_init():
       tags_key="TagList",
     )
 
-    if "ENABLE_SCHED_CLOUDFORMATION_OPS" in os.environ:
+    if "ENABLE_SCHED_CLOUDFORMATION_OPS" in os_environ:
       AWSRsrcType(
         "cloudformation",
         ("Stack", ),
@@ -688,11 +689,11 @@ def lambda_handler_find(event, context):  # pylint: disable=unused-argument
   cycle_start_str = cycle_start.strftime("%Y%m%dT%H%MZ")
 
   cycle_cutoff_epoch_str = str(int(cycle_cutoff.timestamp()))
-  sched_regexp = re.compile(
-    cycle_start.strftime(SCHED_REGEXP_STRFTIME_FMT), re.VERBOSE
+  sched_regexp = re_compile(
+    cycle_start.strftime(SCHED_REGEXP_STRFTIME_FMT), re_VERBOSE
   )
   log("START", cycle_start_str)
-  log("SCHED_REGEXP_VERBOSE", sched_regexp.pattern, logging.DEBUG)
+  log("SCHED_REGEXP_VERBOSE", sched_regexp.pattern, DEBUG)
   rsrc_types_init()
   for rsrc_type in AWSRsrcType.members.values():
     try:
@@ -700,7 +701,7 @@ def lambda_handler_find(event, context):  # pylint: disable=unused-argument
         sched_regexp, cycle_start_str, cycle_cutoff_epoch_str
       )
     except Exception as misc_except:  # pylint: disable=broad-exception-caught
-      log("EXCEPTION", misc_except, logging.ERROR)
+      log("EXCEPTION", misc_except, ERROR)
       # Allow continue to next describe_ call (likely that permissions differ)
 
 # 5. "Do" Operations Lambda Function Handler #################################
@@ -718,7 +719,7 @@ def lambda_handler_do(event, context):  # pylint: disable=unused-argument
     result_type = ""
     retry = True
 
-    log_level = logging.ERROR
+    log_level = ERROR
 
     try:
       sqs_msg_id = op_msg["messageId"]
@@ -726,12 +727,12 @@ def lambda_handler_do(event, context):  # pylint: disable=unused-argument
       if not result_type:
         svc = msg_attr_str_decode(op_msg, "svc")
         op_method_name = msg_attr_str_decode(op_msg, "op_method_name")
-        op_kwargs = json.loads(op_msg["body"])
+        op_kwargs = json_loads(op_msg["body"])
         op_method = getattr(svc_client_get(svc), op_method_name)
         result = op_method(**op_kwargs)
         result_type = "AWS_RESPONSE"
         retry = False
-        log_level = logging.INFO
+        log_level = INFO
 
     except Exception as misc_except:  # pylint: disable=broad-exception-caught
       result = misc_except
