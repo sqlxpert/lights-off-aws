@@ -669,7 +669,7 @@ Resources:
               - Effect: Allow
                 Action:
                   - logs:CreateLogGroup
-                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LambdaFnLogGrp}"
+                Resource: !Sub "arn:${AWS::Partition}:logs:${ AWS::Region}:${AWS::AccountId}:log-group:${LambdaFnLogGrp}"
                 # See comment under earliest logs:CreateLogGroup
 
         - PolicyName: CloudWatchLogsWrite
@@ -1928,7 +1928,8 @@ Resources:
             Resource: !GetAtt FindLambdaFn.Arn
             Condition:
               ArnNotEquals:
-                "aws:PrincipalArn": !GetAtt InvokeFindLambdaFnRole.Arn
+                "aws:SourceArn": !GetAtt FindLambdaFnSchedGrp.Arn
+                # Must be a schedule group, not an individual schedule!
 
   FindLambdaFnSched2:
     Type: AWS::Scheduler::Schedule
