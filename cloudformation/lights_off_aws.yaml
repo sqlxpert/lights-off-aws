@@ -1928,8 +1928,7 @@ Resources:
             Resource: !GetAtt FindLambdaFn.Arn
             Condition:
               ArnNotEquals:
-                "aws:SourceArn": !GetAtt FindLambdaFnSchedGrp.Arn
-                # Must be a schedule group, not an individual schedule!
+                "aws:PrincipalArn": !GetAtt InvokeFindLambdaFnRole.Arn
 
   FindLambdaFnSched2:
     Type: AWS::Scheduler::Schedule
