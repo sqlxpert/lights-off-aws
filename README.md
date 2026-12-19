@@ -27,8 +27,8 @@ Jump to:
 ---
 
 >&#128274; Software supply chain security is on everyone's mind. This tool's
-two Lambda functions share one Python source file that's short enough to read
-(750&nbsp;lines total). I made GitHub releases immutable as of `v3.6.0`
+two Lambda Event Functions share one Python source file that's short enough to
+read (750&nbsp;lines total). I made GitHub releases immutable as of `v3.6.0`
 (2026-04-06). AWS
 [manages patching](https://docs.aws.amazon.com/lambda/latest/dg/runtime-management-shared.html#:~:text=Lambda%20is%20responsible%20for%20applying,Auto%20runtime%20update%20mode.)
 of the stock Lambda runtime, which provides the Python standard library and the
@@ -57,7 +57,7 @@ expert to run it securely.
 
 Click to view the Lights Off architecture diagram:
 
-[<img src="/media/lights-off-aws-architecture-and-flow-thumb.png" alt="An Event Bridge Scheduler rule triggers the 'Find' Amazon Web Services Lambda function every 10 minutes. The function calls 'describe' methods, checks the resource records returned for tag keys such as 'sched-start', and uses regular expressions to check the tag values for day, hour, and minute terms. Current day and time elements are inserted into the regular expressions using 'strftime'. If there is a match, the function sends a message to a Simple Queue Service queue. The 'Do' function, triggered in response, checks whether the message has expired. If not, this function calls the method indicated by the message attributes, passing the message body for the parameters. If the request is successful or a known exception occurs and it is not okay to re-try, the function is done. If an unknown exception occurs, the message remains in the operation queue, becoming visibile again after 90 seconds. After 3 tries, a message goes from the operation queue to the error (dead letter) queue." height="144" />](/media/lights-off-aws-architecture-and-flow.png?raw=true "Architecture diagram and flowchart for Lights Off, AWS!")
+[<img src="/media/lights-off-aws-architecture-and-flow-thumb.png" alt="An Event Bridge Scheduler rule triggers the 'Find' Amazon Web Services Lambda Evention Function every 10 minutes. The function calls 'describe' methods, checks the resource records returned for tag keys such as 'sched-start', and uses regular expressions to check the tag values for day, hour, and minute terms. Current day and time elements are inserted into the regular expressions using 'strftime'. If there is a match, the function sends a message to a Simple Queue Service queue. The 'Do' function, triggered in response, checks whether the message has expired. If not, this function calls the method indicated by the message attributes, passing the message body for the parameters. If the request is successful or a known exception occurs and it is not okay to re-try, the function is done. If an unknown exception occurs, the message remains in the operation queue, becoming visibile again after 90 seconds. After 3 tries, a message goes from the operation queue to the error (dead letter) queue." height="144" />](/media/lights-off-aws-architecture-and-flow.png?raw=true "Architecture diagram and flowchart for Lights Off, AWS!")
 
 Lights Off addresses Cloud Efficiency Hub report
 [CER-0096: Missing Scheduled Shutdown for Non-Production EC2 Instances](https://hub.pointfive.co/inefficiencies/missing-scheduled-shutdown-for-non-production-ec2-instances),
@@ -824,14 +824,21 @@ software at your own risk. You are encouraged to evaluate the source code.
 
 <br/>
 
-- Least-privilege roles for the AWS Lambda functions that find resources and
-  do scheduled operations. The "Do" function is authorized to perform a small
-  set of operations, and at that, only when a resource has the correct tag
-  key. (AWS Backup creates backups, using a role that you can configure.)
+- Least-privilege roles for the AWS Lambda Event Functions that find resources
+  and do scheduled operations. The "Do" function is authorized to perform a
+  limited set of operations, and at that, only when a resource has the correct
+  tag key. (AWS Backup creates backups, using a role that you can configure.)
 - A least-privilege queue policy. The operation queue can only consume
   messages from the "Find" function and produce messages for the "Do" function,
   or the error queue, if an operation fails. Encryption in transit is
   required for both queues.
+- Lambda Event Function roles that provide privileges only when used with the
+  intended function.
+- Lambda Event Function resource policies that do not allow external
+  invocation of the functions.
+- Formal dependencies to ensure that all permissions, and the error queue
+  "on failure" destination, are configured before the Lambda Event Functions
+  can be invoked.
 - Readable IAM policies, broken down into discrete statements by service,
   resource or principal. Policies are formatted as CloudFormation YAML rather
   than as native JSON, except when it's necessary to allow insertion of
@@ -1066,7 +1073,7 @@ format is consistent for all resource types. As long as AWS Backup supports
 the resource type, there is no extra work to do.
 
 Add statements like the one below to the Identity and Access Management (IAM)
-policy for the role used by the "Do" AWS Lambda function, to authorize
+policy for the role used by the "Do" AWS Lambda Event Function, to authorize
 operations. You must of course authorize the role used by the "Find" function
 to describe (list) resources.
 
@@ -1102,7 +1109,7 @@ offering a simple alternative to
 |2017|&asymp;&nbsp;775|&asymp;&nbsp;2,140||
 |2022|630|800&nbsp;&check;||
 |2025|620&nbsp;&check;|1,000|&asymp;&nbsp;270|
-|2026|620|1,120|270|
+|2026|620|1,300|270|
 
 Here I report "loc" figures from GitHub. Figures for CloudFormation are net of
 in-line Lambda Python code. GitHub seems to count _non-blank, non-comment

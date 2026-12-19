@@ -566,8 +566,10 @@ Resources:
             Action: "*"
             Resource: "*"
             Condition:
-              # https://docs.aws.amazon.com/lambda/latest/dg/permissions-source-function-arn.html
-              ArnNotEqualsIfExists:
+              "Null":
+                "lambda:SourceFunctionArn": "false"
+              ArnNotEquals:
+                # https://docs.aws.amazon.com/lambda/latest/dg/permissions-source-function-arn.html
                 "lambda:SourceFunctionArn": !GetAtt FindLambdaFn.Arn
 
   FindLambdaFnRolePolEc2Read:
@@ -712,8 +714,10 @@ Resources:
             Action: "*"
             Resource: "*"
             Condition:
-              # https://docs.aws.amazon.com/lambda/latest/dg/permissions-source-function-arn.html
-              ArnNotEqualsIfExists:
+              "Null":
+                "lambda:SourceFunctionArn": "false"
+              ArnNotEquals:
+                # https://docs.aws.amazon.com/lambda/latest/dg/permissions-source-function-arn.html
                 "lambda:SourceFunctionArn": !GetAtt DoLambdaFn.Arn
 
   DoLambdaFnRolePolEc2Write:
@@ -1974,14 +1978,6 @@ Resources:
   FindLambdaFnSched2:
     Type: AWS::Scheduler::Schedule
     DependsOn: FindLambdaFnInvokeConfig
-    # DependsOn:
-    #   - ErrorQueuePol
-    #   - FindLambdaFnPol
-    #   - FindLambdaFnRolePolEc2Read
-    #   - FindLambdaFnRolePolRdsRead
-    #   - FindLambdaFnRolePolCloudFormationRead
-    #   - FindLambdaFnRolePolSqsKmsEncrypt
-    #   - DoLambdaFnPol
     Properties:
       GroupName: !Ref FindLambdaFnSchedGrp
       Description: >-
