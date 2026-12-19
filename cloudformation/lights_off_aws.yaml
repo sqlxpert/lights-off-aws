@@ -613,17 +613,25 @@ Resources:
     DependsOn: FindLambdaFnRolePolExclusiveFn
     Properties:
       RoleName: !Ref FindLambdaFnRole
-      PolicyName: CloudFormationRead
-      PolicyDocument: !If
+      PolicyName: !If
         - EnableSchedCloudFormationOpsTrue
-        - Version: "2012-10-17"
-          Statement:
+        - CloudFormationRead
+        - CloudFormationReadPlaceholderNoEffect
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If
+            - EnableSchedCloudFormationOpsTrue
             - Effect: Allow
               Action:
                 - cloudformation:ListStacks
                 - cloudformation:DescribeStacks
               Resource: "*"
-        - !Ref AWS::NoValue
+            - Sid: PlaceholderNoEffectNoPermissionsRequiredForThisAction
+              Effect: Deny
+              Action: sts:GetCallerIdentity
+              Resource: "*"
+              # https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html#:~:text=No%20permissions,required
 
   FindLambdaFnRolePolSqsKmsEncrypt:
     Type: AWS::IAM::RolePolicy
@@ -633,7 +641,7 @@ Resources:
       PolicyName: !If
         - SqsKmsKeyCustom
         - SqsKmsEncryptNoteComplementsQueuePolicy
-        - PlaceholderNoEffect
+        - SqsKmsEncryptPlaceholderNoEffect
       # I would have liked to create the entire AWS::IAM::RolePolicy
       # conditionally, but for security purposes I've made creation of this
       # inline policy resource depend on the attachment of
@@ -840,11 +848,15 @@ Resources:
     DependsOn: DoLambdaFnRolePolExclusiveFn
     Properties:
       RoleName: !Ref DoLambdaFnRole
-      PolicyName: CloudFormationWrite
-      PolicyDocument: !If
+      PolicyName: !If
         - EnableSchedCloudFormationOpsTrue
-        - Version: "2012-10-17"
-          Statement:
+        - CloudFormationWrite
+        - CloudFormationWritePlaceholderNoEffect
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement: !If
+          - EnableSchedCloudFormationOpsTrue
+          -
             - Effect: Allow
               Action: cloudformation:UpdateStack
               Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*"
@@ -855,7 +867,12 @@ Resources:
               Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*"
               Condition:
                 "Null": { "aws:ResourceTag/sched-set-Enable-true": "false" }
-        - !Ref AWS::NoValue
+          -
+            - Sid: PlaceholderNoEffectNoPermissionsRequiredForThisAction
+              Effect: Deny
+              Action: sts:GetCallerIdentity
+              Resource: "*"
+              # https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html#:~:text=No%20permissions,required
 
   DoLambdaFnRolePolSqsKmsDecrypt:
     Type: AWS::IAM::RolePolicy
@@ -865,7 +882,7 @@ Resources:
       PolicyName: !If
         - SqsKmsKeyCustom
         - SqsKmsDecryptNoteComplementsQueuePolicy
-        - PlaceholderNoEffect
+        - SqsKmsDecryptPlaceholderNoEffect
       # See corresponding FindLambdaFnRolePolSqsKmsEncrypt comment
       PolicyDocument:
         Version: "2012-10-17"
