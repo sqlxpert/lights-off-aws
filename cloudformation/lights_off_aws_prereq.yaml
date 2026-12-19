@@ -115,10 +115,6 @@ Resources:
                   # - lambda:PutRuntimeManagementConfig
                   - lambda:GetFunction
                   - lambda:DeleteFunction
-                  - lambda:GetPolicy
-                  - lambda:GetResourcePolicy
-                  - lambda:PutResourcePolicy
-                  - lambda:DeleteResourcePolicy
                   - lambda:UpdateFunctionCode
                   - lambda:GetFunctionConfiguration
                   - lambda:PutFunctionConcurrency
@@ -130,11 +126,14 @@ Resources:
                   - lambda:DeleteFunctionEventInvokeConfig
                   - lambda:TagResource
                   - lambda:UntagResource
-                  # Deprecated as of 2026-08-25
-                  # https://aws.amazon.com/about-aws/whats-new/2026/08/aws-lambda-full-iam-resource-based-policies
-                  # Still needed for first stack update/reversion
+                  # Interdependent
+                  # https://docs.aws.amazon.com/lambda/latest/dg/access-control-resource-based.html#access-control-resource-based-permissions
+                  - lambda:GetPolicy
                   - lambda:AddPermission
                   - lambda:RemovePermission
+                  - lambda:GetResourcePolicy
+                  - lambda:PutResourcePolicy
+                  - lambda:DeleteResourcePolicy
                 Resource:
                   - !Sub "arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:function:${StackNameLike}-*"
               - Effect: Allow

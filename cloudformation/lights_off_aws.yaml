@@ -562,13 +562,12 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - Sid: IntendedLambdaFunction
-            Effect: Deny
+          - Effect: Deny
             Action: "*"
             Resource: "*"
             Condition:
-              "Null": { "lambda:SourceFunctionArn": "false" }
-              ArnNotLike:
+              # https://docs.aws.amazon.com/lambda/latest/dg/permissions-source-function-arn.html
+              ArnNotEqualsIfExists:
                 "lambda:SourceFunctionArn": !GetAtt FindLambdaFn.Arn
 
   FindLambdaFnRolePolEc2Read:
@@ -629,11 +628,25 @@ Resources:
     DependsOn: FindLambdaFnRolePolExclusiveFn
     Properties:
       RoleName: !Ref FindLambdaFnRole
-      PolicyName: SqsKmsEncryptNoteComplementsQueuePolicy
-      PolicyDocument: !If
+      PolicyName: !If
         - SqsKmsKeyCustom
-        - Version: "2012-10-17"
-          Statement:
+        - SqsKmsEncryptNoteComplementsQueuePolicy
+        - PlaceholderNoEffect
+      # I would have liked to create the entire AWS::IAM::RolePolicy
+      # conditionally, but for security purposes I've made creation of this
+      # inline policy resource depend on the attachment of
+      # FindLambdaFnRolePolExclusiveFn , which makes the execution role useful
+      # only for its intended Lambda Event Function, and in turn I've made
+      # initial invocation of the function depend on the attachment of this
+      # policy. CloudFormation raises an error when a resource that will be
+      # created depends on a conditionally-created resource that won't be
+      # created. We need the inline policy resource even when custom KMS key
+      # encryption is off.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If
+            - SqsKmsKeyCustom
             - Effect: Allow
               Action:
                 # https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html#send-to-encrypted-queue
@@ -644,7 +657,11 @@ Resources:
                 StringEquals:
                   "kms:ViaService":
                     !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
-        - !Ref AWS::NoValue
+            - Sid: PlaceholderNoEffectNoPermissionsRequiredForThisAction
+              Effect: Deny
+              Action: sts:GetCallerIdentity
+              Resource: "*"
+              # https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html#:~:text=No%20permissions,required
 
   DoLambdaFnRole:
     Type: AWS::IAM::Role
@@ -691,13 +708,12 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - Sid: IntendedLambdaFunction
-            Effect: Deny
+          - Effect: Deny
             Action: "*"
             Resource: "*"
             Condition:
-              "Null": { "lambda:SourceFunctionArn": "false" }
-              ArnNotLike:
+              # https://docs.aws.amazon.com/lambda/latest/dg/permissions-source-function-arn.html
+              ArnNotEqualsIfExists:
                 "lambda:SourceFunctionArn": !GetAtt DoLambdaFn.Arn
 
   DoLambdaFnRolePolEc2Write:
@@ -842,11 +858,16 @@ Resources:
     DependsOn: DoLambdaFnRolePolExclusiveFn
     Properties:
       RoleName: !Ref DoLambdaFnRole
-      PolicyName: SqsKmsDecryptNoteComplementsQueuePolicy
-      PolicyDocument: !If
+      PolicyName: !If
         - SqsKmsKeyCustom
-        - Version: "2012-10-17"
-          Statement:
+        - SqsKmsDecryptNoteComplementsQueuePolicy
+        - PlaceholderNoEffect
+      # See corresponding FindLambdaFnRolePolSqsKmsEncrypt comment
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If
+            - SqsKmsKeyCustom
             - Effect: Allow
               Action:
                 # https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html#receive-from-encrypted-queue
@@ -856,7 +877,11 @@ Resources:
                 StringEquals:
                   "kms:ViaService":
                     !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
-        - !Ref AWS::NoValue
+            - Sid: PlaceholderNoEffectNoPermissionsRequiredForThisAction
+              Effect: Deny
+              Action: sts:GetCallerIdentity
+              Resource: "*"
+              # https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html#:~:text=No%20permissions,required
 
   ErrorQueuePol:
     Type: AWS::SQS::QueuePolicy
@@ -1921,24 +1946,42 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - Sid: ExclusiveInvoker
+          - Sid: ExclusiveInvoker1EventBridgeScheduler
             Effect: Deny
             Principal: "*"
             Action: lambda:InvokeFunction
-            Resource: !GetAtt FindLambdaFn.Arn
+            Resource:
+              - !GetAtt FindLambdaFn.Arn
+              - !Sub "${FindLambdaFn.Arn}:*"  # Deny also for versions, aliases
             Condition:
+              StringNotEquals:
+                "aws:PrincipalServiceName": !Sub "lambda.${AWS::URLSuffix}"
               ArnNotEquals:
                 "aws:PrincipalArn": !GetAtt InvokeFindLambdaFnRole.Arn
+          - Sid: ExclusiveInvoker2LambdaAsyncInternalQueue
+            Effect: Deny
+            Principal: "*"
+            Action: lambda:InvokeFunction
+            Resource:
+              - !GetAtt FindLambdaFn.Arn
+              - !Sub "${FindLambdaFn.Arn}:*"  # Deny also for versions, aliases
+            Condition:
+              StringEquals:
+                "aws:PrincipalServiceName": !Sub "lambda.${AWS::URLSuffix}"
+              ArnNotEquals:
+                "aws:SourceArn": !GetAtt FindLambdaFn.Arn
 
   FindLambdaFnSched2:
     Type: AWS::Scheduler::Schedule
-    DependsOn:
-      - ErrorQueuePol
-      - FindLambdaFnPol
-      - FindLambdaFnRolePolEc2Read
-      - FindLambdaFnRolePolRdsRead
-      - FindLambdaFnRolePolCloudFormationRead
-      - FindLambdaFnRolePolSqsKmsEncrypt
+    DependsOn: FindLambdaFnInvokeConfig
+    # DependsOn:
+    #   - ErrorQueuePol
+    #   - FindLambdaFnPol
+    #   - FindLambdaFnRolePolEc2Read
+    #   - FindLambdaFnRolePolRdsRead
+    #   - FindLambdaFnRolePolCloudFormationRead
+    #   - FindLambdaFnRolePolSqsKmsEncrypt
+    #   - DoLambdaFnPol
     Properties:
       GroupName: !Ref FindLambdaFnSchedGrp
       Description: >-
@@ -1967,6 +2010,7 @@ Resources:
       - FindLambdaFnRolePolRdsRead
       - FindLambdaFnRolePolCloudFormationRead
       - FindLambdaFnRolePolSqsKmsEncrypt
+      - DoLambdaFnPol
     Properties:
       FunctionName: !Ref FindLambdaFn
       Qualifier: "$LATEST"
@@ -2774,27 +2818,46 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - Sid: ExclusiveInvoker
-            Effect: Deny
+          - Effect: Allow
             Principal: "*"
             Action: lambda:InvokeFunction
             Resource: !GetAtt DoLambdaFn.Arn
             Condition:
-              ArnNotEquals:
-                "aws:SourceArn": !GetAtt OperationQueue.Arn
-          - Effect: Allow
-            Principal: { Service: !Sub "sqs.${AWS::URLSuffix}" }
-            Action: lambda:InvokeFunction
-            Resource: !GetAtt DoLambdaFn.Arn
-            Condition:
+              StringEquals:
+                "aws:PrincipalServiceName": !Sub "sqs.${AWS::URLSuffix}"
               ArnEquals:
                 "aws:SourceArn": !GetAtt OperationQueue.Arn
+          - Sid: ExclusiveInvoker1SQSQueue
+            Effect: Deny
+            Principal: "*"
+            Action: lambda:InvokeFunction
+            Resource:
+              - !GetAtt DoLambdaFn.Arn
+              - !Sub "${DoLambdaFn.Arn}:*"  # Deny also for versions, aliases
+            Condition:
+              StringNotEquals:
+                "aws:PrincipalServiceName": !Sub "lambda.${AWS::URLSuffix}"
+              ArnNotEquals:
+                "aws:SourceArn": !GetAtt OperationQueue.Arn
+          - Sid: ExclusiveInvoker2LambdaEventSourceMapping
+            Effect: Deny
+            Principal: "*"
+            Action: lambda:InvokeFunction
+            Resource:
+              - !GetAtt DoLambdaFn.Arn
+              - !Sub "${DoLambdaFn.Arn}:*"  # Deny also for versions, aliases
+            Condition:
+              StringNotEquals:
+                "aws:PrincipalServiceName": !Sub "sqs.${AWS::URLSuffix}"
+              ArnNotEquals:
+                "aws:SourceArn":
+                  - !GetAtt DoLambdaFnSqsMapping.EventSourceMappingArn
+                  # Gotta love the unique ARN attribute name for this resource!
 
   DoLambdaFnSqsMapping:
     Type: AWS::Lambda::EventSourceMapping
     DependsOn:
       - OperationQueuePol
-      - DoLambdaFnPol
       - DoLambdaFnRolePolEc2Write
       - DoLambdaFnRolePolKmsForEc2StartInstances
       - DoLambdaFnRolePolRdsWrite
