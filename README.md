@@ -956,12 +956,23 @@ management account.
   backup storage, and early deletion from cold storage; of the minimum charge
   when you stop an EC2 instance with a commercial license, or any RDS database;
   of the resumption of charges when RDS/Aurora restarts a stopped database
-  after 7&nbsp;days; and of ongoing storage charges and potential public IP
-  address charges while EC2 instances and RDS/Aurora databases are stopped.
-  What have we missed? &#128184;
+  after 7&nbsp;days (try
+  [github.com/sqlxpert/step-stay-stopped-aws-rds-aurora](https://github.com/sqlxpert/step-stay-stopped-aws-rds-aurora)&nbsp;!);
+  and of ongoing storage charges and potential public IP address charges while
+  EC2 instances and RDS/Aurora databases are stopped. What have we missed?
+  &#128184;
 
 - Test your backups! Are they finishing on-schedule? Can they be restored
   successfully?
+
+- Add extra schedules to ensure completion of high-stakes operations after a
+  disruption or failure. For example, if you stop an expensive EC2 instance
+  Friday after work, adding Saturday and Sunday to `sched-stop` protects you if
+  the Friday shutdown isn't completed for some reason. Follow the same approach
+  for truly critical backups. If
+  [incremental backups](https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html#features-by-resource:~:text=Incremental%20backup,-Continuous)
+  are supported for a resource type, the cost of an extra backup will be
+  minimal.
 
 ## Bonus: Delete and Recreate Expensive Resources on a Schedule
 
