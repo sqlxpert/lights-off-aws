@@ -504,8 +504,7 @@ Employees, consultants, and vendors who demonstrate pretty dashboards should
 instead start by asking what is material to you. You should ask whether AWS
 provides standard ways to gather the information you actually care about.
 
-If you are worried about transient failures and occasional disruptions, see the
-final
+If transient failures and occasional AWS disruptions worry you, see the final
 [Advice](#advice)
 entry.
 
