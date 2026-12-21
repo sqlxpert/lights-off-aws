@@ -191,8 +191,8 @@ days to `sched-stop`&nbsp;:
 |North America (from&nbsp;Hawaii to&nbsp;Newfoundland)|`uTH:M=6T04:30`|`d=_ H:M=05:30`|
 |Europe|`uTH:M=5T18:30`|`d=_ H:M=19:30`|
 |India|`uTH:M=5T13:00`|`d=_ H:M=14:00`|
-|North America +&nbsp;Europe|`uTH:M=6T04:30`|&#9888;&nbsp;`u=6 u=7 H:M=05:30`|
-|North America +&nbsp;Europe +&nbsp;India|`uTH:M=6T04:30`|&#9888;&nbsp;`u=6 u=7 H:M=05:30`|
+|North America +&nbsp;Europe&nbsp;&#9888;|`uTH:M=6T04:30`|`u=6 u=7 H:M=05:30`|
+|North America +&nbsp;Europe +&nbsp;India&nbsp;&#9888;|`uTH:M=6T04:30`|`u=6 u=7 H:M=05:30`|
 |Europe +&nbsp;India|`uTH:M=5T18:30`|`d=_ H:M=19:30`|
 
 - If the database usually takes longer than 1&nbsp;hour to start, change
@@ -503,6 +503,11 @@ before your job shifts from making software to making PowerPoint presentations.
 Employees, consultants, and vendors who demonstrate pretty dashboards should
 instead start by asking what is material to you. You should ask whether AWS
 provides standard ways to gather the information you actually care about.
+
+If you are worried about transient failures and occasional disruptions, see the
+final
+[Advice](#advice)
+entry.
 
 </details>
 
@@ -969,10 +974,9 @@ management account.
   disruption or failure. For example, if you stop an expensive EC2 instance
   Friday after work, adding Saturday and Sunday to `sched-stop` protects you if
   the Friday shutdown isn't completed for some reason. Follow the same approach
-  for truly critical backups. If
+  for truly critical backups. If AWS supports
   [incremental backups](https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html#features-by-resource:~:text=Incremental%20backup,-Continuous)
-  are supported for a resource type, the cost of an extra backup will be
-  minimal.
+  for a resource type, the cost of an extra backup will be minimal.
 
 ## Bonus: Delete and Recreate Expensive Resources on a Schedule
 
