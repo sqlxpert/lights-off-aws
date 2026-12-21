@@ -37,27 +37,26 @@ AWS software development kit (boto, boto3).
 >AWS's
 [Instance Scheduler](https://github.com/aws-solutions/instance-scheduler-on-aws),
 the closest competing tool, has well over 10,000&nbsp;lines of Python spread
-across more than 100&nbsp;files. As of 2026-06-30, more than 3&nbsp;months
-after
+across more than 100&nbsp;files. As of 2026-12-20, about 9&nbsp;months after
 [software supply chain attacks rocked the open source world](https://www.theregister.com/security/2026/04/11/two-different-attackers-poisoned-popular-open-source-tools/5221008),
 AWS's latest Instance Scheduler release was **still** mutable: see
-[v3.2.4 (2026-06-17)](https://github.com/aws-solutions/instance-scheduler-on-aws/releases/tag/v3.2.4).
+[v3.2.16 (2026-12-08)](https://github.com/aws-solutions/instance-scheduler-on-aws/releases/tag/v3.2.16).
 Instance Scheduler depends on numerous
-[Python modules](https://github.com/aws-solutions/instance-scheduler-on-aws/blob/1cdfba5/source/app/.projen/deps.json)
+[Python modules](https://github.com/aws-solutions/instance-scheduler-on-aws/blob/00d9c0e/source/app/.projen/deps.json)
 and
-[npm packages](https://github.com/aws-solutions/instance-scheduler-on-aws/blob/1cdfba5/package.json).
+[npm packages](https://github.com/aws-solutions/instance-scheduler-on-aws/blob/70db544/package.json).
 It helps itself to permission to
 [modify and stop **any** EC2 instance](https://github.com/aws-solutions/instance-scheduler-on-aws/blob/f6611ff/source/instance-scheduler/lib/iam/ec2-scheduling-permissions-policy.ts#L23-L29)
 and
 [delete **any** RDS snapshot](https://github.com/aws-solutions/instance-scheduler-on-aws/blob/f6611ff/source/instance-scheduler/lib/iam/rds-scheduling-permissions-policy.ts#L21-L28).
 It also
-[sends data to AWS](https://github.com/aws-solutions/instance-scheduler-on-aws/blob/1cdfba5/README.md#collection-of-operational-metrics).
+[sends data to AWS](https://github.com/aws-solutions/instance-scheduler-on-aws/blob/70db544/README.md#collection-of-operational-metrics).
 Instance Scheduler is powerful, and I respect its authors, but you'd need an
 expert to run it securely.
 
 Click to view the Lights Off architecture diagram:
 
-[<img src="/media/lights-off-aws-architecture-and-flow-thumb.png" alt="An Event Bridge Scheduler rule triggers the 'Find' Amazon Web Services Lambda Evention Function every 10 minutes. The function calls 'describe' methods, checks the resource records returned for tag keys such as 'sched-start', and uses regular expressions to check the tag values for day, hour, and minute terms. Current day and time elements are inserted into the regular expressions using 'strftime'. If there is a match, the function sends a message to a Simple Queue Service queue. The 'Do' function, triggered in response, checks whether the message has expired. If not, this function calls the method indicated by the message attributes, passing the message body for the parameters. If the request is successful or a known exception occurs and it is not okay to re-try, the function is done. If an unknown exception occurs, the message remains in the operation queue, becoming visibile again after 90 seconds. After 3 tries, a message goes from the operation queue to the error (dead letter) queue." height="144" />](/media/lights-off-aws-architecture-and-flow.png?raw=true "Architecture diagram and flowchart for Lights Off, AWS!")
+[<img src="/media/lights-off-aws-architecture-and-flow-thumb.png" alt="An Event Bridge Scheduler rule triggers the 'Find' Amazon Web Services Lambda Event Function every 10 minutes. The function calls 'describe' methods, checks the resource records returned for tag keys such as 'sched-start', and uses regular expressions to check the tag values for day, hour, and minute terms. Current day and time elements are inserted into the regular expressions using 'strftime'. If there is a match, the function sends a message to a Simple Queue Service queue. The 'Do' function, triggered in response, checks whether the message has expired. If not, this function calls the method indicated by the message attributes, passing the message body for the parameters. If the request is successful or a known exception occurs and it is not okay to re-try, the function is done. If an unknown exception occurs, the message remains in the operation queue, becoming visible again after 90 seconds. After 3 tries, a message goes from the operation queue to the error (dead letter) queue." height="144" />](/media/lights-off-aws-architecture-and-flow.png?raw=true "Architecture diagram and flowchart for Lights Off, AWS!")
 
 Lights Off addresses Cloud Efficiency Hub report
 [CER-0096: Missing Scheduled Shutdown for Non-Production EC2 Instances](https://hub.pointfive.co/inefficiencies/missing-scheduled-shutdown-for-non-production-ec2-instances),
@@ -83,7 +82,7 @@ and more!
 
       Select "Upload a template file", then select "Choose file" and navigate
       to a locally-saved copy of
-      [cloudformation/lights_off_aws.yaml](/../../blob/v3.7.0/cloudformation/lights_off_aws.yaml?raw=true)
+      [cloudformation/lights_off_aws.yaml](/../../blob/v4.0.0/cloudformation/lights_off_aws.yaml?raw=true)
       [right-click to save as...].
 
       On the next page, set:
@@ -101,7 +100,7 @@ and more!
 
       ```terraform
       module "lights_off" {
-        source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform?ref=v3.7.0"
+        source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform?ref=v4.0.0"
         # Reference a specific version from github.com/sqlxpert/lights-off-aws/releases
         # Check that the release is immutable!
       }
@@ -536,7 +535,7 @@ each AWS account. To deploy to multiple regions and/or AWS accounts,
 
       Select "Upload a template file", then select "Choose file" and upload a
       locally-saved copy of
-      [cloudformation/lights_off_aws.yaml](/../../blob/v3.7.0/cloudformation/lights_off_aws.yaml?raw=true)
+      [cloudformation/lights_off_aws.yaml](/../../blob/v4.0.0/cloudformation/lights_off_aws.yaml?raw=true)
       [right-click to save as...].
 
       On the next page, set:
@@ -554,7 +553,7 @@ each AWS account. To deploy to multiple regions and/or AWS accounts,
 
       ```terraform
       module "lights_off_stackset" {
-        source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform-multi?ref=v3.7.0"
+        source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform-multi?ref=v4.0.0"
         # Reference a specific version from github.com/sqlxpert/lights-off-aws/releases
         # Check that the release is immutable!
 
@@ -700,7 +699,7 @@ resemble:
 
 ```terraform
 module "lights_off" {
-  source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform?ref=v3.7.0"
+  source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform?ref=v4.0.0"
   # Reference a specific version from github.com/sqlxpert/lights-off-aws/releases
   # Check that the release is immutable!
 
@@ -731,17 +730,17 @@ is done for you if you use Terraform at Step&nbsp;3 of the
 [Quick Start](#quick-start).)
 
 First, create the `LightsOffPrereq` stack from
-[cloudformation/lights_off_aws_prereq.yaml](/../../blob/v3.7.0/cloudformation/lights_off_aws_prereq.yaml?raw=true)&nbsp;.
+[cloudformation/lights_off_aws_prereq.yaml](/../../blob/v4.0.0/cloudformation/lights_off_aws_prereq.yaml?raw=true)&nbsp;.
 
 Under "Additional settings" &rarr; "Stack policy - optional", you can "Upload a
 file" and select a locally-saved copy of
-[cloudformation/lights_off_aws_prereq_policy.json](/../../blob/v3.7.0/cloudformation/lights_off_aws_prereq_policy.json?raw=true)&nbsp;.
+[cloudformation/lights_off_aws_prereq_policy.json](/../../blob/v4.0.0/cloudformation/lights_off_aws_prereq_policy.json?raw=true)&nbsp;.
 The stack policy prevents inadvertent replacement or deletion of the deployment
 role during stack updates, but it cannot prevent deletion of the entire
 `LightsOffPrereq` stack.
 
 Next, when you create the `LightsOff` stack from
-[cloudformation/lights_off_aws.yaml](/../../blob/v3.7.0/cloudformation/lights_off_aws.yaml?raw=true)&nbsp;,
+[cloudformation/lights_off_aws.yaml](/../../blob/v4.0.0/cloudformation/lights_off_aws.yaml?raw=true)&nbsp;,
 set "Permissions - optional" &rarr; "IAM role - optional" to
 `LightsOffPrereq-DeploymentRole`&nbsp;. If your own privileges are limited, you
 might need permission to pass the deployment role to CloudFormation. See the
@@ -904,13 +903,13 @@ nor add schedule tags. They cannot change existing schedule tag values, either.
 In your AWS Organizations management account, in the region where you manage
 infrastructure-as-code templates for non-regional resources, create a
 CloudFormation stack from
-[cloudformation/scp_protect_lights_off_tags.yaml](/../../blob/v3.7.0/cloudformation/scp_protect_lights_off_tags.yaml?raw=true)&nbsp;.
+[cloudformation/scp_protect_lights_off_tags.yaml](/../../blob/v4.0.0/cloudformation/scp_protect_lights_off_tags.yaml?raw=true)&nbsp;.
 
 Or, reference the equivalent Terraform module:
 
 ```terraform
 module "lights_off_scp" {
-  source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform-scp?ref=v3.7.0"
+  source = "git::https://github.com/sqlxpert/lights-off-aws.git//terraform-scp?ref=v4.0.0"
   # Reference a specific version from github.com/sqlxpert/lights-off-aws/releases
   # Check that the release is immutable!
 
@@ -979,7 +978,7 @@ a sample use case. See
 [10-minute AWS Client VPN](https://github.com/sqlxpert/10-minute-aws-client-vpn#automatic-scheduling).
 
 To make your own CloudFormation template compatible, see
-[cloudformation/lights_off_aws_bonus_cloudformation_example.yaml](/../../blob/v3.7.0/cloudformation/lights_off_aws_bonus_cloudformation_example.yaml)
+[cloudformation/lights_off_aws_bonus_cloudformation_example.yaml](/../../blob/v4.0.0/cloudformation/lights_off_aws_bonus_cloudformation_example.yaml)
 .
 
 Not every resource needs to be deleted and recreated; condition the creation
