@@ -92,6 +92,13 @@ Resources:
             Version: "2012-10-17"
             Statement:
 
+              - Sid: RequiredForRollback
+                Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/${StackNameLike}/*"
+
               - Effect: Allow
                 Action:
                   - lambda:CreateFunction  # Also iam:PassRole
@@ -110,8 +117,6 @@ Resources:
                   - lambda:DeleteFunction
                   - lambda:UpdateFunctionCode
                   - lambda:GetFunctionConfiguration
-                  - lambda:AddPermission
-                  - lambda:RemovePermission
                   - lambda:PutFunctionConcurrency
                   - lambda:DeleteFunctionConcurrency
                   - lambda:PutFunctionEventInvokeConfig
@@ -121,6 +126,14 @@ Resources:
                   - lambda:DeleteFunctionEventInvokeConfig
                   - lambda:TagResource
                   - lambda:UntagResource
+                  # Interdependent
+                  # https://docs.aws.amazon.com/lambda/latest/dg/access-control-resource-based.html#access-control-resource-based-permissions
+                  - lambda:GetPolicy
+                  - lambda:AddPermission
+                  - lambda:RemovePermission
+                  - lambda:GetResourcePolicy
+                  - lambda:PutResourcePolicy
+                  - lambda:DeleteResourcePolicy
                 Resource:
                   - !Sub "arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:function:${StackNameLike}-*"
               - Effect: Allow

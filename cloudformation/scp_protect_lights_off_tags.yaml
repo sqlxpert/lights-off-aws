@@ -133,8 +133,6 @@ Resources:
       Type: SERVICE_CONTROL_POLICY
       Name: !Sub "Ec2RdsProtectTags-${AWS::StackName}"
       Tags:
-        - Key: StackName  # No automatic CloudFormation tags, as of 2026-03
-          Value: !Ref AWS::StackName
         - Key: Source
           Value: "github.com/sqlxpert/lights-off-aws"
         - Key: Rights

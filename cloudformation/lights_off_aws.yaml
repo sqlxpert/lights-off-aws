@@ -289,15 +289,17 @@ Parameters:
     Type: String
     Description: >-
       Threshold for logging the activities of the AWS Lambda functions. See
+      https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-lambda-function-loggingconfig.html#cfn-lambda-function-loggingconfig-applicationloglevel
+      and
       https://docs.python.org/3/library/logging.html#levels
     Default: ERROR
     AllowedValues:
-      - CRITICAL
+      - FATAL
       - ERROR
-      - WARNING
+      - WARN
       - INFO
       - DEBUG
-      - NOTSET
+      - TRACE
 
   CloudWatchLogsKmsKey:
     Type: String
@@ -512,8 +514,6 @@ Resources:
   # In-line policies apply only to their roles, which, in turn, can only be
   # assumed by AWS Lambda functions. Separate, "managed" policies could be
   # attached to other roles or users, allowing permission escalation.
-  # Administrator should restrict iam:PassRole to prevent use of these roles
-  # with arbitrary AWS Lambda functions.
 
   FindLambdaFnRole:
     Type: AWS::IAM::Role
@@ -534,7 +534,14 @@ Resources:
               - Effect: Allow
                 Action:
                   - logs:CreateLogGroup
-                Resource: !GetAtt LambdaFnLogGrp.Arn
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LambdaFnLogGrp}"
+                # #  2027-04-26 scope   ARN suffix
+                # 1  Log group (parent) :log-group:${LogGroupName}
+                # 2  Log stream (child) :log-group:${LogGroupName}:log-stream:${LogStreamName}
+                # 3  All streams        :log-group:${LogGroupName}:log-stream:*
+                # 4  All streams, only  :log-group:${LogGroupName}:*
+                # As of 2026-12, !GetAtt AWS::Logs::LogGroup.Arn still returns
+                # 4, even though that form will stop covering the log group!
 
         - PolicyName: CloudWatchLogsWrite
           PolicyDocument:
@@ -545,65 +552,126 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LambdaFnLogGrp}:log-stream:*"
-                # !GetAtt LogGroup.Arn ends with :* instead of allowing us to
-                # append :log-stream:* to make a log stream ARN
+                # See comment under earliest logs:CreateLogGroup
 
-        - PolicyName: Ec2Read
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - ec2:DescribeInstances
-                  - ec2:DescribeVolumes
-                  - ec2:DescribeTags
-                Resource: "*"
+  FindLambdaFnRolePolExclusiveFn:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref FindLambdaFnRole
+      PolicyName: ExclusiveLambdaFunction
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Action: "*"
+            Resource: "*"
+            Condition:
+              "Null":
+                "lambda:SourceFunctionArn": "false"
+              ArnNotEquals:
+                # https://docs.aws.amazon.com/lambda/latest/dg/permissions-source-function-arn.html
+                "lambda:SourceFunctionArn": !GetAtt FindLambdaFn.Arn
 
-        - PolicyName: RdsRead
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - rds:DescribeDBInstances
-                  - rds:DescribeDBClusters
-                Resource: "*"
-              - Effect: Allow
-                Action: rds:ListTagsForResource
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
+  FindLambdaFnRolePolEc2Read:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: FindLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref FindLambdaFnRole
+      PolicyName: Ec2Read
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - ec2:DescribeInstances
+              - ec2:DescribeVolumes
+              - ec2:DescribeTags
+            Resource: "*"
 
-        - !If
-          - EnableSchedCloudFormationOpsTrue
-          - PolicyName: CloudFormationRead
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action:
-                    - cloudformation:ListStacks
-                    - cloudformation:DescribeStacks
-                  Resource: "*"
-          - !Ref AWS::NoValue
+  FindLambdaFnRolePolRdsRead:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: FindLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref FindLambdaFnRole
+      PolicyName: RdsRead
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - rds:DescribeDBInstances
+              - rds:DescribeDBClusters
+            Resource: "*"
+          - Effect: Allow
+            Action: rds:ListTagsForResource
+            Resource:
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
 
-        - !If
-          - SqsKmsKeyCustom
-          - PolicyName: SqsKmsEncryptNoteComplementsQueuePolicy
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action:
-                    # https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html#send-to-encrypted-queue
-                    - kms:GenerateDataKey
-                    - kms:Decrypt  # To verify a new data key!
-                  Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${SqsKmsKey}"
-                  Condition:
-                    StringEquals:
-                      "kms:ViaService":
-                        !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
-          - !Ref AWS::NoValue
+  FindLambdaFnRolePolCloudFormationRead:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: FindLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref FindLambdaFnRole
+      PolicyName: !If
+        - EnableSchedCloudFormationOpsTrue
+        - CloudFormationRead
+        - CloudFormationReadPlaceholderNoEffect
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If
+            - EnableSchedCloudFormationOpsTrue
+            - Effect: Allow
+              Action:
+                - cloudformation:ListStacks
+                - cloudformation:DescribeStacks
+              Resource: "*"
+            - Sid: PlaceholderNoEffectNoPermissionsRequiredForThisAction
+              Effect: Deny
+              Action: sts:GetCallerIdentity
+              Resource: "*"
+              # https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html#:~:text=No%20permissions,required
+
+  FindLambdaFnRolePolSqsKmsEncrypt:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: FindLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref FindLambdaFnRole
+      PolicyName: !If
+        - SqsKmsKeyCustom
+        - SqsKmsEncryptNoteComplementsQueuePolicy
+        - SqsKmsEncryptPlaceholderNoEffect
+      # I would have liked to create the entire AWS::IAM::RolePolicy
+      # conditionally, but for security purposes I've made creation of this
+      # inline policy resource depend on the attachment of
+      # FindLambdaFnRolePolExclusiveFn , which makes the execution role useful
+      # only for its intended Lambda Event Function, and in turn I've made
+      # initial invocation of the function depend on the attachment of this
+      # policy. CloudFormation raises an error when a resource that will be
+      # created depends on a conditionally-created resource that won't be
+      # created. We need the inline policy resource even when custom KMS key
+      # encryption is off.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If
+            - SqsKmsKeyCustom
+            - Effect: Allow
+              Action:
+                # https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html#send-to-encrypted-queue
+                - kms:GenerateDataKey
+                - kms:Decrypt  # To verify a new data key!
+              Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${SqsKmsKey}"
+              Condition:
+                StringEquals:
+                  "kms:ViaService":
+                    !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
+            - Sid: PlaceholderNoEffectNoPermissionsRequiredForThisAction
+              Effect: Deny
+              Action: sts:GetCallerIdentity
+              Resource: "*"
+              # https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html#:~:text=No%20permissions,required
 
   DoLambdaFnRole:
     Type: AWS::IAM::Role
@@ -628,7 +696,8 @@ Resources:
               - Effect: Allow
                 Action:
                   - logs:CreateLogGroup
-                Resource: !GetAtt LambdaFnLogGrp.Arn
+                Resource: !Sub "arn:${AWS::Partition}:logs:${ AWS::Region}:${AWS::AccountId}:log-group:${LambdaFnLogGrp}"
+                # See comment under earliest logs:CreateLogGroup
 
         - PolicyName: CloudWatchLogsWrite
           PolicyDocument:
@@ -639,150 +708,201 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LambdaFnLogGrp}:log-stream:*"
-                # !GetAtt LogGroup.Arn ends with :* instead of allowing us to
-                # append :log-stream:* to make a log stream ARN
+                # See comment under earliest logs:CreateLogGroup
 
-        - PolicyName: Ec2Write
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: ec2:StartInstances
-                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
-                Condition:
-                  "Null": { "aws:ResourceTag/sched-start": "false" }
-              - Effect: Allow
-                Action: ec2:StopInstances
-                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
-                Condition:
-                  "Null": { "aws:ResourceTag/sched-stop": "false" }
-              - Effect: Allow
-                Action: ec2:StopInstances
-                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
-                Condition:
-                  "Null": { "aws:ResourceTag/sched-hibernate": "false" }
-              - Sid: BackupCreatorCannotDeleteBackup
-                Effect: Deny
-                Action:
-                  - ec2:DeregisterImage
-                  - ec2:DeleteSnapshot
-                Resource: "*"
+  DoLambdaFnRolePolExclusiveFn:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: ExclusiveLambdaFunction
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Action: "*"
+            Resource: "*"
+            Condition:
+              "Null":
+                "lambda:SourceFunctionArn": "false"
+              ArnNotEquals:
+                # https://docs.aws.amazon.com/lambda/latest/dg/permissions-source-function-arn.html
+                "lambda:SourceFunctionArn": !GetAtt DoLambdaFn.Arn
 
-        - !If
-          - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
-          - PolicyName: KmsForEc2StartInstancesRequireSameAccountKmsKeyPolicy
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action:
-                    - kms:CreateGrant
-                  NotResource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:*"
-                  Condition:
-                    StringEquals:
-                      "kms:ViaService":
-                        !Sub "ec2.${AWS::Region}.${AWS::URLSuffix}"
-                    Bool: { "kms:GrantIsForAWSResource": "true" }
-          - !Ref AWS::NoValue
+  DoLambdaFnRolePolEc2Write:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: Ec2Write
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: ec2:StartInstances
+            Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+            Condition:
+              "Null": { "aws:ResourceTag/sched-start": "false" }
+          - Effect: Allow
+            Action: ec2:StopInstances
+            Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+            Condition:
+              "Null": { "aws:ResourceTag/sched-stop": "false" }
+          - Effect: Allow
+            Action: ec2:StopInstances
+            Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+            Condition:
+              "Null": { "aws:ResourceTag/sched-hibernate": "false" }
+          - Sid: BackupCreatorCannotDeleteBackup
+            Effect: Deny
+            Action:
+              - ec2:DeregisterImage
+              - ec2:DeleteSnapshot
+            Resource: "*"
 
-        - !If
-          - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
-          - !Ref AWS::NoValue
-          - PolicyName: KmsForEc2StartInstances
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action:
-                    - kms:CreateGrant
-                  Resource: "*"
-                  Condition:
-                    StringEquals:
-                      "kms:ViaService":
-                        !Sub "ec2.${AWS::Region}.${AWS::URLSuffix}"
-                    Bool: { "kms:GrantIsForAWSResource": "true" }
+  DoLambdaFnRolePolKmsForEc2StartInstances:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: !If
+        - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
+        - KmsForEc2StartInstancesRequireSameAccountKmsKeyPolicy
+        - KmsForEc2StartInstances
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - kms:CreateGrant
+            NotResource: !If
+              - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
+              - !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:*"
+              - !Ref AWS::NoValue
+            Resource: !If
+              - RequireSameAccountKmsKeyPolicyForEc2StartInstancesTrue
+              - !Ref AWS::NoValue
+              - "*"
+            Condition:
+              StringEquals:
+                "kms:ViaService":
+                  !Sub "ec2.${AWS::Region}.${AWS::URLSuffix}"
+              Bool: { "kms:GrantIsForAWSResource": "true" }
 
-        - PolicyName: RdsWrite
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - rds:StartDBInstance
-                  - rds:StartDBCluster
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
-                Condition:
-                  "Null": { "aws:ResourceTag/sched-start": "false" }
-              - Effect: Allow
-                Action:
-                  - rds:StopDBInstance
-                  - rds:StopDBCluster
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
-                Condition:
-                  "Null": { "aws:ResourceTag/sched-stop": "false" }
-              - Sid: BackupCreatorCannotDeleteBackup
-                Effect: Deny
-                Action:
-                  - rds:DeleteDBSnapshot
-                  - rds:DeleteDBClusterSnapshot
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:snapshot:*"
-                  - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster-snapshot:*"
+  DoLambdaFnRolePolRdsWrite:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: RdsWrite
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - rds:StartDBInstance
+              - rds:StartDBCluster
+            Resource:
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
+            Condition:
+              "Null": { "aws:ResourceTag/sched-start": "false" }
+          - Effect: Allow
+            Action:
+              - rds:StopDBInstance
+              - rds:StopDBCluster
+            Resource:
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:*"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:*"
+            Condition:
+              "Null": { "aws:ResourceTag/sched-stop": "false" }
+          - Sid: BackupCreatorCannotDeleteBackup
+            Effect: Deny
+            Action:
+              - rds:DeleteDBSnapshot
+              - rds:DeleteDBClusterSnapshot
+            Resource:
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:snapshot:*"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster-snapshot:*"
 
-        - PolicyName: BackupWrite
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: backup:StartBackupJob
-                Resource: !Sub "arn:${AWS::Partition}:backup:${AWS::Region}:${AWS::AccountId}:backup-vault:${BackupVaultName}"
-              - Effect: Allow
-                Action: iam:PassRole
-                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BackupRoleName}"
-                Condition:
-                  StringLike:
-                    "iam:PassedToService": !Sub "backup.${AWS::URLSuffix}"
+  DoLambdaFnRolePolBackupWrite:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: BackupWrite
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: backup:StartBackupJob
+            Resource: !Sub "arn:${AWS::Partition}:backup:${AWS::Region}:${AWS::AccountId}:backup-vault:${BackupVaultName}"
+          - Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BackupRoleName}"
+            Condition:
+              StringLike:
+                "iam:PassedToService": !Sub "backup.${AWS::URLSuffix}"
 
-        - !If
+  DoLambdaFnRolePolCloudFormationWrite:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: !If
+        - EnableSchedCloudFormationOpsTrue
+        - CloudFormationWrite
+        - CloudFormationWritePlaceholderNoEffect
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement: !If
           - EnableSchedCloudFormationOpsTrue
-          - PolicyName: CloudFormationWrite
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action: cloudformation:UpdateStack
-                  Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*"
-                  Condition:
-                    "Null":
-                      "aws:ResourceTag/sched-set-Enable-false": "false"
-                - Effect: Allow
-                  Action: cloudformation:UpdateStack
-                  Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*"
-                  Condition:
-                    "Null":
-                      "aws:ResourceTag/sched-set-Enable-true": "false"
-          - !Ref AWS::NoValue
+          -
+            - Effect: Allow
+              Action: cloudformation:UpdateStack
+              Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*"
+              Condition:
+                "Null": { "aws:ResourceTag/sched-set-Enable-false": "false" }
+            - Effect: Allow
+              Action: cloudformation:UpdateStack
+              Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*"
+              Condition:
+                "Null": { "aws:ResourceTag/sched-set-Enable-true": "false" }
+          -
+            - Sid: PlaceholderNoEffectNoPermissionsRequiredForThisAction
+              Effect: Deny
+              Action: sts:GetCallerIdentity
+              Resource: "*"
+              # https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html#:~:text=No%20permissions,required
 
-        - !If
-          - SqsKmsKeyCustom
-          - PolicyName: SqsKmsDecryptNoteComplementsQueuePolicy
-            PolicyDocument:
-              Version: "2012-10-17"
-              Statement:
-                - Effect: Allow
-                  Action:
-                    # https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html#receive-from-encrypted-queue
-                    - kms:Decrypt
-                  Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${SqsKmsKey}"
-                  Condition:
-                    StringEquals:
-                      "kms:ViaService":
-                        !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
-          - !Ref AWS::NoValue
+  DoLambdaFnRolePolSqsKmsDecrypt:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: DoLambdaFnRolePolExclusiveFn
+    Properties:
+      RoleName: !Ref DoLambdaFnRole
+      PolicyName: !If
+        - SqsKmsKeyCustom
+        - SqsKmsDecryptNoteComplementsQueuePolicy
+        - SqsKmsDecryptPlaceholderNoEffect
+      # See corresponding FindLambdaFnRolePolSqsKmsEncrypt comment
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If
+            - SqsKmsKeyCustom
+            - Effect: Allow
+              Action:
+                # https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html#receive-from-encrypted-queue
+                - kms:Decrypt
+              Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${SqsKmsKey}"
+              Condition:
+                StringEquals:
+                  "kms:ViaService":
+                    !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
+            - Sid: PlaceholderNoEffectNoPermissionsRequiredForThisAction
+              Effect: Deny
+              Action: sts:GetCallerIdentity
+              Resource: "*"
+              # https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html#:~:text=No%20permissions,required
 
   ErrorQueuePol:
     Type: AWS::SQS::QueuePolicy
@@ -1017,7 +1137,7 @@ Resources:
         ApplicationLogLevel: !Ref LogLevel
       Architectures:
         - arm64
-      Runtime: python3.14
+      Runtime: python3.15
       # RuntimeManagementConfig:
       #   UpdateRuntimeOn: Auto
       #   # https://docs.aws.amazon.com/lambda/latest/dg/runtimes-update.html#runtime-management-two-phase:~:text=runtime%20version%20consistency
@@ -1051,23 +1171,24 @@ Resources:
           github.com/sqlxpert/lights-off-aws  GPLv3  Copyright Paul Marcelin
           """
 
-          import os
-          import logging
-          import datetime
-          import re
-          import json
-          import botocore
-          import boto3
+          from logging import getLogger as logging_getLogger, DEBUG, INFO, WARNING, ERROR
+          from os import environ as os_environ
+          lazy import datetime
+          lazy from re import compile as re_compile, VERBOSE as re_VERBOSE
+          lazy from json import dumps as json_dumps, loads as json_loads
+          lazy from botocore.exceptions import ClientError as botocore_ClientError
+          lazy from botocore.config import Config as botocore_Config
+          lazy from boto3 import client as boto3_client
 
-          logger = logging.getLogger()
+          logger = logging_getLogger()
           # Skip "credentials in environment" INFO message, unavoidable in AWS Lambda:
-          logging.getLogger("botocore").setLevel(logging.WARNING)
+          logging_getLogger("botocore").setLevel(WARNING)
 
 
           def environ_int(environ_var_name):
             """Take name of an environment variable, return its integer value
             """
-            return int(os.environ[environ_var_name])
+            return int(os_environ[environ_var_name])
 
 
           SCHED_DELIMS = r"\ +"  # Exposed space must be escaped for re.VERBOSE
@@ -1091,26 +1212,26 @@ Resources:
             ({SCHED_DELIMS}|$)
           """
 
-          QUEUE_URL = os.environ["QUEUE_URL"]
+          QUEUE_URL = os_environ["QUEUE_URL"]
           QUEUE_MSG_BYTES_MAX = environ_int("QUEUE_MSG_BYTES_MAX")
           QUEUE_MSG_FMT_VERSION = "01"
 
           ARN_DELIM = ":"
-          BACKUP_ROLE_ARN = os.environ["BACKUP_ROLE_ARN"]
+          BACKUP_ROLE_ARN = os_environ["BACKUP_ROLE_ARN"]
           ARN_PARTS = BACKUP_ROLE_ARN.split(ARN_DELIM)
           # arn:partition:service:region:account-id:resource-type/resource-id
           # [0] [1]       [2]     [3]    [4]        [5]
           # https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html#configuration-envvars-runtime
-          ARN_PARTS[3] = os.environ.get("AWS_REGION", os.environ["AWS_DEFAULT_REGION"])
+          ARN_PARTS[3] = os_environ.get("AWS_REGION", os_environ["AWS_DEFAULT_REGION"])
 
 
           # 1. Helpers #################################################################
 
 
-          def log(entry_type, entry_value, log_level=logging.INFO):
+          def log(entry_type, entry_value, log_level=INFO):
             """Take type and value, and emit a JSON-format log entry
             """
-            entry_value_out = json.loads(json.dumps(entry_value, default=str))
+            entry_value_out = json_loads(json_dumps(entry_value, default=str))
             # Avoids "Object of type datetime is not JSON serializable" in
             # https://github.com/aws/aws-lambda-python-runtime-interface-client/blob/9efb462/awslambdaric/lambda_runtime_log_utils.py#L109-L135
             #
@@ -1130,7 +1251,7 @@ Resources:
           ):
             """Log scheduled start (on error), send_message kwargs, and outcome
             """
-            if log_level > logging.INFO:
+            if log_level > INFO:
               log("START", cycle_start_str, log_level)
             log("KWARGS_SQS_SEND_MESSAGE", send_kwargs, log_level)
             log(result_type, result, log_level)
@@ -1139,7 +1260,7 @@ Resources:
           def op_log(event, op_msg, result, result_type, log_level):
             """Log Lambda event (on error), SQS message (operation), and outcome
             """
-            if log_level > logging.INFO:
+            if log_level > INFO:
               log("LAMBDA_EVENT", event, log_level)
             log("SQS_MESSAGE", op_msg, log_level)
             log(result_type, result, log_level)
@@ -1183,9 +1304,9 @@ Resources:
             https://boto3.amazonaws.com/v1/documentation/api/latest/guide/error-handling.html#parsing-error-responses-and-catching-exceptions-from-aws-services
             """
             retry = True
-            log_level = logging.ERROR
+            log_level = ERROR
 
-            if isinstance(misc_except, botocore.exceptions.ClientError):
+            if isinstance(misc_except, botocore_ClientError):
               verb = op_method_name.split("_")[0]
               err_dict = getattr(misc_except, "response", {}).get("Error", {})
               err_msg = err_dict.get("Message")
@@ -1196,7 +1317,7 @@ Resources:
                   "No updates are to be performed." == err_msg
                 ):
                   retry = False
-                  log_level = logging.INFO
+                  log_level = INFO
                   # Idempotent update_stack (after a recent external update)
 
                 case ("rds", "InvalidDBClusterStateFault") if (
@@ -1204,7 +1325,7 @@ Resources:
                   or f"is in {verb}" in err_msg
                 ):
                   retry = False
-                  log_level = logging.INFO
+                  log_level = INFO
                   # Idempotent
                   # start_db_cluster "in available[ state]" or "in start[ing state]" or
                   # stop__db_cluster "in stop[ped state]"   or "in stop[ping state]"
@@ -1268,8 +1389,8 @@ Resources:
             https://github.com/aws-samples/boto-session-manager-project
             """
             if svc not in svc_clients:
-              svc_clients[svc] = boto3.client(
-                svc, config=botocore.config.Config(retries={"mode": "standard"})
+              svc_clients[svc] = boto3_client(
+                svc, config=botocore_Config(retries={"mode": "standard"})
               )
             return svc_clients[svc]
 
@@ -1387,11 +1508,11 @@ Resources:
                   op = self.ops[op_tags_matched[0]]
                   op.msg_send_to_queue(rsrc, cycle_start_str, cycle_cutoff_epoch_str)
                 elif op_tags_matched_count > 1:
-                  log("START", cycle_start_str, logging.ERROR)
+                  log("START", cycle_start_str, ERROR)
                   log(
                     "MULTIPLE_OPS",
                     {"arn": self.arn(rsrc), "tag_keys": op_tags_matched},
-                    logging.ERROR
+                    ERROR
                   )
 
 
@@ -1464,10 +1585,10 @@ Resources:
                 result = None
                 result_type = ""
 
-                log_level = logging.ERROR
+                log_level = ERROR
 
                 try:
-                  msg_body = json.dumps(op_kwargs)
+                  msg_body = json_dumps(op_kwargs)
                   send_kwargs.update({"MessageBody": msg_body, })
 
                   if QUEUE_MSG_BYTES_MAX < len(bytes(msg_body, "utf-8")):
@@ -1477,7 +1598,7 @@ Resources:
                   else:
                     result = svc_client_get("sqs").send_message(**send_kwargs)
                     result_type = "AWS_RESPONSE"
-                    log_level = logging.INFO
+                    log_level = INFO
 
                 except Exception as misc_except:  # pylint: disable=broad-exception-caught
                   result = misc_except
@@ -1542,9 +1663,9 @@ Resources:
                 log(
                   "STACK_NEEDS_SERVICE_ROLE",
                   "Update and specify a CloudFormation service role",
-                  logging.ERROR
+                  ERROR
                 )
-                log("AWS_RESPONSE_PART", rsrc, logging.ERROR)
+                log("AWS_RESPONSE_PART", rsrc, ERROR)
 
               elif rsrc.get("StackStatus") in (
                 "UPDATE_COMPLETE",
@@ -1581,9 +1702,9 @@ Resources:
                 log(
                   "STACK_STATUS_IRREGULAR",
                   "Fix manually until UPDATE_COMPLETE",
-                  logging.ERROR
+                  ERROR
                 )
-                log("AWS_RESPONSE_PART", rsrc, logging.ERROR)
+                log("AWS_RESPONSE_PART", rsrc, ERROR)
 
               return op_kwargs_out
 
@@ -1601,7 +1722,7 @@ Resources:
               if not cls.backup_kwargs_add:
                 cls.backup_kwargs_add = {
                   "IamRoleArn": BACKUP_ROLE_ARN,
-                  "BackupVaultName": os.environ["BACKUP_VAULT_NAME"],
+                  "BackupVaultName": os_environ["BACKUP_VAULT_NAME"],
                   "StartWindowMinutes": environ_int("BACKUP_START_WINDOW_MINUTES"),
                   "CompleteWindowMinutes": environ_int(
                     "BACKUP_COMPLETE_WINDOW_MINUTES"
@@ -1707,7 +1828,7 @@ Resources:
                 tags_key="TagList",
               )
 
-              if "ENABLE_SCHED_CLOUDFORMATION_OPS" in os.environ:
+              if "ENABLE_SCHED_CLOUDFORMATION_OPS" in os_environ:
                 AWSRsrcType(
                   "cloudformation",
                   ("Stack", ),
@@ -1735,11 +1856,11 @@ Resources:
             cycle_start_str = cycle_start.strftime("%Y%m%dT%H%MZ")
 
             cycle_cutoff_epoch_str = str(int(cycle_cutoff.timestamp()))
-            sched_regexp = re.compile(
-              cycle_start.strftime(SCHED_REGEXP_STRFTIME_FMT), re.VERBOSE
+            sched_regexp = re_compile(
+              cycle_start.strftime(SCHED_REGEXP_STRFTIME_FMT), re_VERBOSE
             )
             log("START", cycle_start_str)
-            log("SCHED_REGEXP_VERBOSE", sched_regexp.pattern, logging.DEBUG)
+            log("SCHED_REGEXP_VERBOSE", sched_regexp.pattern, DEBUG)
             rsrc_types_init()
             for rsrc_type in AWSRsrcType.members.values():
               try:
@@ -1747,7 +1868,7 @@ Resources:
                   sched_regexp, cycle_start_str, cycle_cutoff_epoch_str
                 )
               except Exception as misc_except:  # pylint: disable=broad-exception-caught
-                log("EXCEPTION", misc_except, logging.ERROR)
+                log("EXCEPTION", misc_except, ERROR)
                 # Allow continue to next describe_ call (likely that permissions differ)
 
           # 5. "Do" Operations Lambda Function Handler #################################
@@ -1765,7 +1886,7 @@ Resources:
               result_type = ""
               retry = True
 
-              log_level = logging.ERROR
+              log_level = ERROR
 
               try:
                 sqs_msg_id = op_msg["messageId"]
@@ -1773,12 +1894,12 @@ Resources:
                 if not result_type:
                   svc = msg_attr_str_decode(op_msg, "svc")
                   op_method_name = msg_attr_str_decode(op_msg, "op_method_name")
-                  op_kwargs = json.loads(op_msg["body"])
+                  op_kwargs = json_loads(op_msg["body"])
                   op_method = getattr(svc_client_get(svc), op_method_name)
                   result = op_method(**op_kwargs)
                   result_type = "AWS_RESPONSE"
                   retry = False
-                  log_level = logging.INFO
+                  log_level = INFO
 
               except Exception as misc_except:  # pylint: disable=broad-exception-caught
                 result = misc_except
@@ -1797,7 +1918,6 @@ Resources:
   FindLambdaFnSchedGrp:
     Type: AWS::Scheduler::ScheduleGroup
 
-  # Administrator should block other invocation of this AWS Lambda function
   InvokeFindLambdaFnRole:
     Type: AWS::IAM::Role
     Properties:
@@ -1840,9 +1960,41 @@ Resources:
                         !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
           - !Ref AWS::NoValue
 
+  FindLambdaFnPol:
+    Type: AWS::Lambda::ResourcePolicy
+    Properties:
+      ResourceArn: !GetAtt FindLambdaFn.Arn
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ExclusiveInvoker1EventBridgeScheduler
+            Effect: Deny
+            Principal: "*"
+            Action: lambda:InvokeFunction
+            Resource:
+              - !GetAtt FindLambdaFn.Arn
+              - !Sub "${FindLambdaFn.Arn}:*"  # Deny also for versions, aliases
+            Condition:
+              StringNotEquals:
+                "aws:PrincipalServiceName": !Sub "lambda.${AWS::URLSuffix}"
+              ArnNotEquals:
+                "aws:PrincipalArn": !GetAtt InvokeFindLambdaFnRole.Arn
+          - Sid: ExclusiveInvoker2LambdaAsyncInternalQueue
+            Effect: Deny
+            Principal: "*"
+            Action: lambda:InvokeFunction
+            Resource:
+              - !GetAtt FindLambdaFn.Arn
+              - !Sub "${FindLambdaFn.Arn}:*"  # Deny also for versions, aliases
+            Condition:
+              StringEquals:
+                "aws:PrincipalServiceName": !Sub "lambda.${AWS::URLSuffix}"
+              ArnNotEquals:
+                "aws:SourceArn": !GetAtt FindLambdaFn.Arn
+
   FindLambdaFnSched2:
     Type: AWS::Scheduler::Schedule
-    DependsOn: ErrorQueuePol
+    DependsOn: FindLambdaFnInvokeConfig
     Properties:
       GroupName: !Ref FindLambdaFnSchedGrp
       Description: >-
@@ -1864,7 +2016,14 @@ Resources:
 
   FindLambdaFnInvokeConfig:
     Type: AWS::Lambda::EventInvokeConfig
-    DependsOn: ErrorQueuePol
+    DependsOn:
+      - ErrorQueuePol
+      - FindLambdaFnPol
+      - FindLambdaFnRolePolEc2Read
+      - FindLambdaFnRolePolRdsRead
+      - FindLambdaFnRolePolCloudFormationRead
+      - FindLambdaFnRolePolSqsKmsEncrypt
+      - DoLambdaFnPol
     Properties:
       FunctionName: !Ref FindLambdaFn
       Qualifier: "$LATEST"
@@ -1895,7 +2054,7 @@ Resources:
       TracingConfig: { Mode: PassThrough }
       Architectures:
         - arm64
-      Runtime: python3.14
+      Runtime: python3.15
       # RuntimeManagementConfig:
       #   UpdateRuntimeOn: Auto
       #   # https://docs.aws.amazon.com/lambda/latest/dg/runtimes-update.html#runtime-management-two-phase:~:text=runtime%20version%20consistency
@@ -1921,23 +2080,24 @@ Resources:
           github.com/sqlxpert/lights-off-aws  GPLv3  Copyright Paul Marcelin
           """
 
-          import os
-          import logging
-          import datetime
-          import re
-          import json
-          import botocore
-          import boto3
+          from logging import getLogger as logging_getLogger, DEBUG, INFO, WARNING, ERROR
+          from os import environ as os_environ
+          lazy import datetime
+          lazy from re import compile as re_compile, VERBOSE as re_VERBOSE
+          lazy from json import dumps as json_dumps, loads as json_loads
+          lazy from botocore.exceptions import ClientError as botocore_ClientError
+          lazy from botocore.config import Config as botocore_Config
+          lazy from boto3 import client as boto3_client
 
-          logger = logging.getLogger()
+          logger = logging_getLogger()
           # Skip "credentials in environment" INFO message, unavoidable in AWS Lambda:
-          logging.getLogger("botocore").setLevel(logging.WARNING)
+          logging_getLogger("botocore").setLevel(WARNING)
 
 
           def environ_int(environ_var_name):
             """Take name of an environment variable, return its integer value
             """
-            return int(os.environ[environ_var_name])
+            return int(os_environ[environ_var_name])
 
 
           SCHED_DELIMS = r"\ +"  # Exposed space must be escaped for re.VERBOSE
@@ -1961,26 +2121,26 @@ Resources:
             ({SCHED_DELIMS}|$)
           """
 
-          QUEUE_URL = os.environ["QUEUE_URL"]
+          QUEUE_URL = os_environ["QUEUE_URL"]
           QUEUE_MSG_BYTES_MAX = environ_int("QUEUE_MSG_BYTES_MAX")
           QUEUE_MSG_FMT_VERSION = "01"
 
           ARN_DELIM = ":"
-          BACKUP_ROLE_ARN = os.environ["BACKUP_ROLE_ARN"]
+          BACKUP_ROLE_ARN = os_environ["BACKUP_ROLE_ARN"]
           ARN_PARTS = BACKUP_ROLE_ARN.split(ARN_DELIM)
           # arn:partition:service:region:account-id:resource-type/resource-id
           # [0] [1]       [2]     [3]    [4]        [5]
           # https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html#configuration-envvars-runtime
-          ARN_PARTS[3] = os.environ.get("AWS_REGION", os.environ["AWS_DEFAULT_REGION"])
+          ARN_PARTS[3] = os_environ.get("AWS_REGION", os_environ["AWS_DEFAULT_REGION"])
 
 
           # 1. Helpers #################################################################
 
 
-          def log(entry_type, entry_value, log_level=logging.INFO):
+          def log(entry_type, entry_value, log_level=INFO):
             """Take type and value, and emit a JSON-format log entry
             """
-            entry_value_out = json.loads(json.dumps(entry_value, default=str))
+            entry_value_out = json_loads(json_dumps(entry_value, default=str))
             # Avoids "Object of type datetime is not JSON serializable" in
             # https://github.com/aws/aws-lambda-python-runtime-interface-client/blob/9efb462/awslambdaric/lambda_runtime_log_utils.py#L109-L135
             #
@@ -2000,7 +2160,7 @@ Resources:
           ):
             """Log scheduled start (on error), send_message kwargs, and outcome
             """
-            if log_level > logging.INFO:
+            if log_level > INFO:
               log("START", cycle_start_str, log_level)
             log("KWARGS_SQS_SEND_MESSAGE", send_kwargs, log_level)
             log(result_type, result, log_level)
@@ -2009,7 +2169,7 @@ Resources:
           def op_log(event, op_msg, result, result_type, log_level):
             """Log Lambda event (on error), SQS message (operation), and outcome
             """
-            if log_level > logging.INFO:
+            if log_level > INFO:
               log("LAMBDA_EVENT", event, log_level)
             log("SQS_MESSAGE", op_msg, log_level)
             log(result_type, result, log_level)
@@ -2053,9 +2213,9 @@ Resources:
             https://boto3.amazonaws.com/v1/documentation/api/latest/guide/error-handling.html#parsing-error-responses-and-catching-exceptions-from-aws-services
             """
             retry = True
-            log_level = logging.ERROR
+            log_level = ERROR
 
-            if isinstance(misc_except, botocore.exceptions.ClientError):
+            if isinstance(misc_except, botocore_ClientError):
               verb = op_method_name.split("_")[0]
               err_dict = getattr(misc_except, "response", {}).get("Error", {})
               err_msg = err_dict.get("Message")
@@ -2066,7 +2226,7 @@ Resources:
                   "No updates are to be performed." == err_msg
                 ):
                   retry = False
-                  log_level = logging.INFO
+                  log_level = INFO
                   # Idempotent update_stack (after a recent external update)
 
                 case ("rds", "InvalidDBClusterStateFault") if (
@@ -2074,7 +2234,7 @@ Resources:
                   or f"is in {verb}" in err_msg
                 ):
                   retry = False
-                  log_level = logging.INFO
+                  log_level = INFO
                   # Idempotent
                   # start_db_cluster "in available[ state]" or "in start[ing state]" or
                   # stop__db_cluster "in stop[ped state]"   or "in stop[ping state]"
@@ -2138,8 +2298,8 @@ Resources:
             https://github.com/aws-samples/boto-session-manager-project
             """
             if svc not in svc_clients:
-              svc_clients[svc] = boto3.client(
-                svc, config=botocore.config.Config(retries={"mode": "standard"})
+              svc_clients[svc] = boto3_client(
+                svc, config=botocore_Config(retries={"mode": "standard"})
               )
             return svc_clients[svc]
 
@@ -2257,11 +2417,11 @@ Resources:
                   op = self.ops[op_tags_matched[0]]
                   op.msg_send_to_queue(rsrc, cycle_start_str, cycle_cutoff_epoch_str)
                 elif op_tags_matched_count > 1:
-                  log("START", cycle_start_str, logging.ERROR)
+                  log("START", cycle_start_str, ERROR)
                   log(
                     "MULTIPLE_OPS",
                     {"arn": self.arn(rsrc), "tag_keys": op_tags_matched},
-                    logging.ERROR
+                    ERROR
                   )
 
 
@@ -2334,10 +2494,10 @@ Resources:
                 result = None
                 result_type = ""
 
-                log_level = logging.ERROR
+                log_level = ERROR
 
                 try:
-                  msg_body = json.dumps(op_kwargs)
+                  msg_body = json_dumps(op_kwargs)
                   send_kwargs.update({"MessageBody": msg_body, })
 
                   if QUEUE_MSG_BYTES_MAX < len(bytes(msg_body, "utf-8")):
@@ -2347,7 +2507,7 @@ Resources:
                   else:
                     result = svc_client_get("sqs").send_message(**send_kwargs)
                     result_type = "AWS_RESPONSE"
-                    log_level = logging.INFO
+                    log_level = INFO
 
                 except Exception as misc_except:  # pylint: disable=broad-exception-caught
                   result = misc_except
@@ -2412,9 +2572,9 @@ Resources:
                 log(
                   "STACK_NEEDS_SERVICE_ROLE",
                   "Update and specify a CloudFormation service role",
-                  logging.ERROR
+                  ERROR
                 )
-                log("AWS_RESPONSE_PART", rsrc, logging.ERROR)
+                log("AWS_RESPONSE_PART", rsrc, ERROR)
 
               elif rsrc.get("StackStatus") in (
                 "UPDATE_COMPLETE",
@@ -2451,9 +2611,9 @@ Resources:
                 log(
                   "STACK_STATUS_IRREGULAR",
                   "Fix manually until UPDATE_COMPLETE",
-                  logging.ERROR
+                  ERROR
                 )
-                log("AWS_RESPONSE_PART", rsrc, logging.ERROR)
+                log("AWS_RESPONSE_PART", rsrc, ERROR)
 
               return op_kwargs_out
 
@@ -2471,7 +2631,7 @@ Resources:
               if not cls.backup_kwargs_add:
                 cls.backup_kwargs_add = {
                   "IamRoleArn": BACKUP_ROLE_ARN,
-                  "BackupVaultName": os.environ["BACKUP_VAULT_NAME"],
+                  "BackupVaultName": os_environ["BACKUP_VAULT_NAME"],
                   "StartWindowMinutes": environ_int("BACKUP_START_WINDOW_MINUTES"),
                   "CompleteWindowMinutes": environ_int(
                     "BACKUP_COMPLETE_WINDOW_MINUTES"
@@ -2577,7 +2737,7 @@ Resources:
                 tags_key="TagList",
               )
 
-              if "ENABLE_SCHED_CLOUDFORMATION_OPS" in os.environ:
+              if "ENABLE_SCHED_CLOUDFORMATION_OPS" in os_environ:
                 AWSRsrcType(
                   "cloudformation",
                   ("Stack", ),
@@ -2605,11 +2765,11 @@ Resources:
             cycle_start_str = cycle_start.strftime("%Y%m%dT%H%MZ")
 
             cycle_cutoff_epoch_str = str(int(cycle_cutoff.timestamp()))
-            sched_regexp = re.compile(
-              cycle_start.strftime(SCHED_REGEXP_STRFTIME_FMT), re.VERBOSE
+            sched_regexp = re_compile(
+              cycle_start.strftime(SCHED_REGEXP_STRFTIME_FMT), re_VERBOSE
             )
             log("START", cycle_start_str)
-            log("SCHED_REGEXP_VERBOSE", sched_regexp.pattern, logging.DEBUG)
+            log("SCHED_REGEXP_VERBOSE", sched_regexp.pattern, DEBUG)
             rsrc_types_init()
             for rsrc_type in AWSRsrcType.members.values():
               try:
@@ -2617,7 +2777,7 @@ Resources:
                   sched_regexp, cycle_start_str, cycle_cutoff_epoch_str
                 )
               except Exception as misc_except:  # pylint: disable=broad-exception-caught
-                log("EXCEPTION", misc_except, logging.ERROR)
+                log("EXCEPTION", misc_except, ERROR)
                 # Allow continue to next describe_ call (likely that permissions differ)
 
           # 5. "Do" Operations Lambda Function Handler #################################
@@ -2635,7 +2795,7 @@ Resources:
               result_type = ""
               retry = True
 
-              log_level = logging.ERROR
+              log_level = ERROR
 
               try:
                 sqs_msg_id = op_msg["messageId"]
@@ -2643,12 +2803,12 @@ Resources:
                 if not result_type:
                   svc = msg_attr_str_decode(op_msg, "svc")
                   op_method_name = msg_attr_str_decode(op_msg, "op_method_name")
-                  op_kwargs = json.loads(op_msg["body"])
+                  op_kwargs = json_loads(op_msg["body"])
                   op_method = getattr(svc_client_get(svc), op_method_name)
                   result = op_method(**op_kwargs)
                   result_type = "AWS_RESPONSE"
                   retry = False
-                  log_level = logging.INFO
+                  log_level = INFO
 
               except Exception as misc_except:  # pylint: disable=broad-exception-caught
                 result = misc_except
@@ -2664,19 +2824,59 @@ Resources:
             return {"batchItemFailures": batch_item_failures, }
         # ZIPFILE_END
 
-  # Administrator should block other invocation of this AWS Lambda function
-  DoLambdaFnInvokeLambdaPerm:
-    Type: AWS::Lambda::Permission
-    DependsOn: OperationQueuePol
+  DoLambdaFnPol:
+    Type: AWS::Lambda::ResourcePolicy
     Properties:
-      Action: lambda:InvokeFunction
-      FunctionName: !Ref DoLambdaFn
-      Principal: !Sub "sqs.${AWS::URLSuffix}"
-      SourceArn: !GetAtt OperationQueue.Arn
+      ResourceArn: !GetAtt DoLambdaFn.Arn
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: lambda:InvokeFunction
+            Resource: !GetAtt DoLambdaFn.Arn
+            Condition:
+              StringEquals:
+                "aws:PrincipalServiceName": !Sub "sqs.${AWS::URLSuffix}"
+              ArnEquals:
+                "aws:SourceArn": !GetAtt OperationQueue.Arn
+          - Sid: ExclusiveInvoker1SQSQueue
+            Effect: Deny
+            Principal: "*"
+            Action: lambda:InvokeFunction
+            Resource:
+              - !GetAtt DoLambdaFn.Arn
+              - !Sub "${DoLambdaFn.Arn}:*"  # Deny also for versions, aliases
+            Condition:
+              StringNotEquals:
+                "aws:PrincipalServiceName": !Sub "lambda.${AWS::URLSuffix}"
+              ArnNotEquals:
+                "aws:SourceArn": !GetAtt OperationQueue.Arn
+          - Sid: ExclusiveInvoker2LambdaEventSourceMapping
+            Effect: Deny
+            Principal: "*"
+            Action: lambda:InvokeFunction
+            Resource:
+              - !GetAtt DoLambdaFn.Arn
+              - !Sub "${DoLambdaFn.Arn}:*"  # Deny also for versions, aliases
+            Condition:
+              StringNotEquals:
+                "aws:PrincipalServiceName": !Sub "sqs.${AWS::URLSuffix}"
+              ArnNotEquals:
+                "aws:SourceArn":
+                  - !GetAtt DoLambdaFnSqsMapping.EventSourceMappingArn
+                  # Gotta love the unique ARN attribute name for this resource!
 
   DoLambdaFnSqsMapping:
     Type: AWS::Lambda::EventSourceMapping
-    DependsOn: DoLambdaFnInvokeLambdaPerm
+    DependsOn:
+      - OperationQueuePol
+      - DoLambdaFnRolePolEc2Write
+      - DoLambdaFnRolePolKmsForEc2StartInstances
+      - DoLambdaFnRolePolRdsWrite
+      - DoLambdaFnRolePolBackupWrite
+      - DoLambdaFnRolePolCloudFormationWrite
+      - DoLambdaFnRolePolSqsKmsDecrypt
     Properties:
       EventSourceArn: !GetAtt OperationQueue.Arn
 
