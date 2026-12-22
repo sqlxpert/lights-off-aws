@@ -165,13 +165,13 @@ These cover Monday to Friday daytime work hours, 07:30 to 19:30, year-round
 
 |Locations|Hours Saved|`sched-start`|`sched-stop`|
 |:---|:---:|:---:|:---:|
-|USA Mainland|**> 50%**|`u=1 u=2 u=3 u=4 u=5 H:M=11:30`|`u=2 u=3 u=4 u=5 u=6 H:M=03:30`|
-|North America<br/>(from&nbsp;Hawaii<br/>to&nbsp;Newfoundland)|**> 40%**|`u=1 u=2 u=3 u=4 u=5 H:M=10:00`|`u=2 u=3 u=4 u=5 u=6 H:M=05:30`|
-|Europe|**> 50%**|`u=1 u=2 u=3 u=4 u=5 H:M=04:30`|`u=1 u=2 u=3 u=4 u=5 H:M=19:30`|
-|India|**> 60%**|`u=1 u=2 u=3 u=4 u=5 H:M=02:00`|`u=1 u=2 u=3 u=4 u=5 H:M=14:00`|
-|North America<br/>+&nbsp;Europe|**> 20%**|`u=1 H:M=04:30`|`u=6 H:M=05:30`|
-|North America<br/>+&nbsp;Europe<br/>+&nbsp;India|**> 20%**|`u=1 H:M=02:00`|`u=6 H:M=05:30`|
-|Europe<br/>+&nbsp;India|**> 40%**|`u=1 u=2 u=3 u=4 u=5 H:M=02:00`|`u=1 u=2 u=3 u=4 u=5 H:M=19:30`|
+|USA Mainland|**> 50%**|`u=1 u=2 u=3 u=4 u=5 H:M=11:30`|`d=_ H:M=03:30`|
+|North America<br/>(from&nbsp;Hawaii<br/>to&nbsp;Newfoundland)|**> 40%**|`u=1 u=2 u=3 u=4 u=5 H:M=10:00`|`d=_ H:M=05:30`|
+|Europe|**> 50%**|`u=1 u=2 u=3 u=4 u=5 H:M=04:30`|`d=_ H:M=19:30`|
+|India|**> 60%**|`u=1 u=2 u=3 u=4 u=5 H:M=02:00`|`d=_ H:M=14:00`|
+|North America<br/>+&nbsp;Europe|**> 20%**|`u=1 H:M=04:30`|`u=6 u=7 H:M=05:30`|
+|North America<br/>+&nbsp;Europe<br/>+&nbsp;India|**> 20%**|`u=1 H:M=02:00`|`u=6 u=7 H:M=05:30`|
+|Europe<br/>+&nbsp;India|**> 40%**|`u=1 u=2 u=3 u=4 u=5 H:M=02:00`|`d=_ H:M=19:30`|
 
 #### Stopping an RDS or Aurora Database Longer than 7 Days
 
